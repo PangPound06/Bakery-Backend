@@ -3,7 +3,9 @@ package com.app.my_project.controller;
 import com.app.my_project.common.CartMode;
 import com.app.my_project.common.CheckoutMethod;
 import com.app.my_project.common.CurrentUser;
+import com.app.my_project.common.Fulfillment;
 import com.app.my_project.entity.OrderEntity;
+import com.app.my_project.entity.StoreBranchEntity;
 import com.app.my_project.entity.StoreSettingEntity;
 import com.app.my_project.repository.OrderRepository;
 import com.app.my_project.service.*;
@@ -15,6 +17,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -28,16 +32,16 @@ import java.util.Set;
  * ═══ ทำไมไม่ใช้ POST /api/orders เดิม ═══
  * endpoint เดิมรับ email, ราคา และ paymentStatus จาก request body ทั้งหมด
  * ซึ่งจำเป็นสำหรับหน้า POS ของแอดมิน แต่ใช้กับลูกค้าจริงไม่ได้
- * endpoint นี้เลยไม่รับตัวเลขใดๆ จาก client เลย นอกจากที่อยู่จัดส่ง
+ * endpoint นี้เลยไม่รับตัวเลขใดๆ จาก client เลย นอกจากข้อมูลการรับสินค้า (ReceiveDetailsService)
  *
  * cancel / status / transfer submit ใช้ได้กับบิลหน้าร้านด้วย (order ของลูกค้าคนนี้ทุกชนิด)
  * หน้าเว็บทั้งสองฝั่งจึงใช้ panel จ่ายเงินชุดเดียวกัน
  *
  * ═══ ลำดับการทำงานของ POST /intent ═══
  * 1. ยืนยันตัวตนจาก JWT → ได้ email (ไม่เชื่อ email ใน body)
- * 2. เช็คว่าร้านเปิดรับออเดอร์อยู่
+ * 2. ตรวจวิธีรับสินค้า (จัดส่ง / รับที่ร้าน) ผู้รับ และเวลารับ แล้วเช็คว่าร้านเปิดรับออเดอร์อยู่
  * 3. ปิดรอบจ่ายเงินเก่าที่ค้างอยู่ — จ่ายแล้วบันทึกเป็น paid, ยังไม่จ่ายยกเลิก QR เดิม (PaymentReconciler)
- * 4. คำนวณราคาใหม่ทั้งใบจาก tb_products
+ * 4. คำนวณราคาใหม่ทั้งใบจาก tb_products (รับที่ร้าน = ไม่มีค่าส่ง)
  * 5. สร้าง order เป็น awaiting_payment + จอง stock
  * 6. ออกช่องทางจ่ายเงินตามที่เลือก (PaymentStarter)
  *
@@ -50,13 +54,6 @@ public class CheckoutController {
 
     private static final Logger log = LoggerFactory.getLogger(CheckoutController.class);
 
-    /** ข้อมูลจัดส่ง — เป็นข้อมูลเดียวที่รับจาก client */
-    private record Delivery(String name, String phone, String address, String note) {
-        boolean isComplete() {
-            return !isBlank(name) && !isBlank(phone) && !isBlank(address);
-        }
-    }
-
     private final CurrentUser currentUser;
     private final OrderRepository orderRepository;
     private final OrderService orderService;
@@ -67,6 +64,9 @@ public class CheckoutController {
     private final PaymentReconciler paymentReconciler;
     private final PaymentStarter paymentStarter;
     private final TransferSlipService transferSlipService;
+    private final ReceiveDetailsService receiveDetailsService;
+    private final ReceiveSlotService receiveSlotService;
+    private final StoreBranchService storeBranchService;
 
     public CheckoutController(CurrentUser currentUser,
             OrderRepository orderRepository,
@@ -77,7 +77,10 @@ public class CheckoutController {
             StoreSettingService storeSettingService,
             PaymentReconciler paymentReconciler,
             PaymentStarter paymentStarter,
-            TransferSlipService transferSlipService) {
+            TransferSlipService transferSlipService,
+            ReceiveDetailsService receiveDetailsService,
+            ReceiveSlotService receiveSlotService,
+            StoreBranchService storeBranchService) {
         this.currentUser = currentUser;
         this.orderRepository = orderRepository;
         this.orderService = orderService;
@@ -88,24 +91,63 @@ public class CheckoutController {
         this.paymentReconciler = paymentReconciler;
         this.paymentStarter = paymentStarter;
         this.transferSlipService = transferSlipService;
+        this.receiveDetailsService = receiveDetailsService;
+        this.receiveSlotService = receiveSlotService;
+        this.storeBranchService = storeBranchService;
     }
 
     // ═════════════════════════════════════════════════════════════════
     // PREVIEW — ให้หน้า checkout แสดงยอดที่ server คำนวณ (ไม่ใช่ที่ browser คิดเอง)
     // ═════════════════════════════════════════════════════════════════
 
+    /** @param fulfillment delivery (ค่าเริ่มต้น) / pickup — รับที่ร้านไม่มีค่าส่ง */
     @GetMapping("/summary")
-    public ResponseEntity<?> summary(@RequestHeader(value = "Authorization", required = false) String auth) {
+    public ResponseEntity<?> summary(@RequestHeader(value = "Authorization", required = false) String auth,
+            @RequestParam(value = "fulfillment", required = false) String fulfillment) {
         String email = resolveEmail(auth);
         if (email == null)
             return unauthorized();
+        Optional<Fulfillment> how = Fulfillment.parse(fulfillment);
+        if (how.isEmpty())
+            return badRequest("วิธีรับสินค้าไม่ถูกต้อง");
 
         try {
-            PricingService.PricedCart cart = pricingService.priceCart(email, CartMode.ONLINE);
+            PricingService.PricedCart cart = priceFor(email, how.get());
             return ResponseEntity.ok(Map.of("success", true, "summary", toSummaryMap(cart)));
         } catch (PricingService.CartValidationException e) {
             return badRequest(e.getMessage());
         }
+    }
+
+    /**
+     * ตัวเลือกการรับสินค้าที่หน้า checkout แสดง — เวลาที่เลือกได้และสาขาที่มารับได้
+     *
+     * slots[].value คือค่าที่ส่งกลับมาใน receiveAt ตอนเริ่มจ่ายเงิน (server ตรวจซ้ำอีกรอบ)
+     */
+    @GetMapping("/receive-options")
+    public ResponseEntity<?> receiveOptions() {
+        LocalDate today = receiveSlotService.now().toLocalDate();
+        List<Map<String, Object>> slots = new ArrayList<>();
+        for (LocalDateTime at : receiveSlotService.slots()) {
+            slots.add(Map.of(
+                    "value", at.toString(),
+                    "day", at.toLocalDate().equals(today) ? "today" : "tomorrow",
+                    "time", at.toLocalTime().toString()));
+        }
+        List<Map<String, Object>> branches = new ArrayList<>();
+        for (StoreBranchEntity b : storeBranchService.listActive()) {
+            Map<String, Object> m = new HashMap<>();
+            m.put("id", b.getId());
+            m.put("name", b.getName());
+            m.put("address", b.getAddress());
+            m.put("hours", b.getHours());
+            branches.add(m);
+        }
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "asapAvailable", receiveSlotService.asapAvailable(),
+                "slots", slots,
+                "branches", branches));
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -120,10 +162,15 @@ public class CheckoutController {
         if (email == null)
             return unauthorized();
 
-        Delivery delivery = new Delivery(str(body.get("receiverName")), str(body.get("receiverPhone")),
-                str(body.get("receiverAddress")), str(body.get("note")));
-        if (!delivery.isComplete())
-            return badRequest("กรุณากรอกข้อมูลการจัดส่งให้ครบถ้วน");
+        ReceiveDetailsService.Details receive;
+        try {
+            receive = receiveDetailsService.resolve(new ReceiveDetailsService.Request(
+                    str(body.get("fulfillment")), str(body.get("receiverName")), str(body.get("receiverPhone")),
+                    str(body.get("receiverAddress")), str(body.get("note")), str(body.get("receiveAt")),
+                    asLong(body.get("branchId"))));
+        } catch (ReceiveDetailsService.InvalidReceiveDetailsException e) {
+            return badRequest(e.getMessage());
+        }
 
         Optional<CheckoutMethod> parsed = CheckoutMethod.parse(str(body.get("paymentMethod")));
         if (parsed.isEmpty())
@@ -140,8 +187,8 @@ public class CheckoutController {
         OrderEntity order = null;
         try {
             // ─── คำนวณราคาใหม่ทั้งใบ ← หัวใจของความปลอดภัย ───
-            PricingService.PricedCart cart = pricingService.priceCart(email, CartMode.ONLINE);
-            order = reserveOrder(email, cart, method, delivery);
+            PricingService.PricedCart cart = priceFor(email, receive.fulfillment());
+            order = reserveOrder(email, cart, method, receive);
 
             Map<String, Object> resp = new HashMap<>(paymentStarter.start(order, cart.total(), email, method));
             resp.put("success", true);
@@ -172,7 +219,7 @@ public class CheckoutController {
      * แต่ปิดรอบเก่าก่อนเสมอ — order ที่จ่ายแล้วแต่ webhook ยังไม่มา จะไม่ถูกเขียนทับ
      */
     private OrderEntity reserveOrder(String email, PricingService.PricedCart cart,
-            CheckoutMethod method, Delivery delivery) {
+            CheckoutMethod method, ReceiveDetailsService.Details receive) {
 
         // intent ของทุกรอบที่ยังไม่จ่ายถูกยกเลิกกับ Stripe ตรงนี้ ที่เหลือเป็นรอบที่ห้ามแตะ
         Set<Long> locked = paymentReconciler.settleAwaiting(email, "online");
@@ -180,16 +227,25 @@ public class CheckoutController {
         OrderEntity order = paymentStateService.prepareForNewIntent(
                 email, locked, toCartLines(cart), cart.subtotal(), cart.shipping(), cart.total());
         if (order == null) {
-            return orderService.createOrder(email, buildOrderRequest(cart, method, delivery));
+            order = orderService.createOrder(email, buildOrderRequest(cart, method, receive));
+        } else {
+            // รายการกับ stock ถูกเขียนใหม่ใน prepareForNewIntent แล้ว
+            order.setPaymentMethod(method.storedValue());
+            order.setReceiverName(receive.name());
+            order.setReceiverPhone(receive.phone());
+            order.setReceiverAddress(receive.address());
+            order.setNote(receive.note());
         }
-
-        // รายการกับ stock ถูกเขียนใหม่ใน prepareForNewIntent แล้ว
-        order.setPaymentMethod(method.storedValue());
-        order.setReceiverName(delivery.name());
-        order.setReceiverPhone(delivery.phone());
-        order.setReceiverAddress(delivery.address());
-        order.setNote(delivery.note());
+        order.setFulfillment(receive.fulfillment().value());
+        order.setReceiveAt(receive.receiveAt());
+        order.setPickupBranchId(receive.branchId());
         return orderRepository.save(order);
+    }
+
+    /** ราคาทั้งใบจาก tb_products — มารับที่ร้านไม่มีค่าส่ง */
+    private PricingService.PricedCart priceFor(String email, Fulfillment fulfillment) {
+        PricingService.PricedCart cart = pricingService.priceCart(email, CartMode.ONLINE);
+        return fulfillment == Fulfillment.PICKUP ? cart.withoutShipping() : cart;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -269,15 +325,25 @@ public class CheckoutController {
         return orderRepository.findById(orderId)
                 .filter(o -> email.equals(o.getEmail())) // ห้ามดู order ของคนอื่น
                 .map(this::refreshFromStripe)
-                .<ResponseEntity<?>>map(o -> ResponseEntity.ok(Map.of(
-                        "success", true,
-                        "orderId", o.getId(),
-                        "ordCode", o.getOrdCode() == null ? "" : o.getOrdCode(),
-                        "paymentMethod", o.getPaymentMethod() == null ? "" : o.getPaymentMethod(),
-                        "paymentStatus", o.getPaymentStatus() == null ? "" : o.getPaymentStatus(),
-                        "orderStatus", o.getOrderStatus() == null ? "" : o.getOrderStatus(),
-                        "total", o.getTotal() == null ? 0.0 : o.getTotal())))
+                .<ResponseEntity<?>>map(o -> ResponseEntity.ok(statusMap(o)))
                 .orElseGet(this::notFound);
+    }
+
+    /** สถานะการจ่าย + การรับสินค้า (เจ้าของ order เท่านั้นที่เห็น) */
+    private static Map<String, Object> statusMap(OrderEntity o) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("success", true);
+        m.put("orderId", o.getId());
+        m.put("ordCode", o.getOrdCode() == null ? "" : o.getOrdCode());
+        m.put("paymentMethod", o.getPaymentMethod() == null ? "" : o.getPaymentMethod());
+        m.put("paymentStatus", o.getPaymentStatus() == null ? "" : o.getPaymentStatus());
+        m.put("orderStatus", o.getOrderStatus() == null ? "" : o.getOrderStatus());
+        m.put("total", o.getTotal() == null ? 0.0 : o.getTotal());
+        m.put("orderType", o.getOrderType());
+        m.put("fulfillment", o.getFulfillment() == null ? Fulfillment.DELIVERY.value() : o.getFulfillment());
+        m.put("receiveAt", o.getReceiveAt() == null ? null : o.getReceiveAt().toString()); // null = เร็วที่สุด
+        m.put("receiverAddress", o.getReceiverAddress());
+        return m;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -309,7 +375,7 @@ public class CheckoutController {
     }
 
     private static OrderService.CreateOrderRequest buildOrderRequest(
-            PricingService.PricedCart cart, CheckoutMethod method, Delivery delivery) {
+            PricingService.PricedCart cart, CheckoutMethod method, ReceiveDetailsService.Details receive) {
 
         List<OrderService.OrderItemRequest> items = cart.lines().stream()
                 .map(line -> new OrderService.OrderItemRequest(
@@ -333,7 +399,7 @@ public class CheckoutController {
                 null, // สลิปมาทีหลังตอนลูกค้าแจ้งโอน
                 null, // ไม่เก็บชื่อบนบัตร — Stripe จัดการเอง
                 null, // ไม่เก็บ 4 ตัวท้าย — ดูได้ใน Stripe Dashboard
-                delivery.name(), delivery.phone(), delivery.address(), delivery.note(),
+                receive.name(), receive.phone(), receive.address(), receive.note(),
                 items);
     }
 
@@ -384,6 +450,17 @@ public class CheckoutController {
 
     private static String str(Object v) {
         return v == null ? null : v.toString().trim();
+    }
+
+    /** ตัวเลขจาก JSON (number หรือ string) / ไม่ใช่ตัวเลข = null */
+    private static Long asLong(Object v) {
+        if (v instanceof Number n)
+            return n.longValue();
+        try {
+            return v == null ? null : Long.valueOf(v.toString().trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static boolean isBlank(String s) {

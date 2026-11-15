@@ -606,6 +606,8 @@ public class OrderController {
         m.put("receiverName", o.getReceiverName());
         m.put("receiverPhone", o.getReceiverPhone());
         m.put("receiverAddress", o.getReceiverAddress());
+        m.put("fulfillment", o.getFulfillment() == null ? "delivery" : o.getFulfillment());
+        m.put("receiveAt", o.getReceiveAt()); // null = เร็วที่สุด
         m.put("note", o.getNote());
         m.put("createdAt", o.getCreatedAt());
         m.put("items", items);

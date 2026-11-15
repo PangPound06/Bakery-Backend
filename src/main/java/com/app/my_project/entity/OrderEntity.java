@@ -102,7 +102,30 @@ public class OrderEntity {
     @Column(name = "stripe_payment_intent_id")
     private String stripePaymentIntentId;
 
+    // ═══ การรับสินค้า (ออนไลน์) — คอลัมน์สร้างจาก db/2026-11-online-receive-time.sql ═══
+
+    /** delivery / pickup (common.Fulfillment) — null = order เก่า ถือเป็นจัดส่ง */
+    @Column(name = "fulfillment", length = 20)
+    private String fulfillment;
+
+    /** เวลาที่ลูกค้าเลือกรับ/ให้ส่ง — null = เร็วที่สุด */
+    @Column(name = "receive_at")
+    private LocalDateTime receiveAt;
+
+    /** สาขาที่มารับ (เฉพาะ pickup) — ชื่อสาขาถูกคัดลอกไว้ใน receiverAddress ด้วยเผื่อสาขาถูกแก้/ลบ */
+    @Column(name = "pickup_branch_id")
+    private Long pickupBranchId;
+
     // ===== Getters and Setters =====
+    public String getFulfillment() { return fulfillment; }
+    public void setFulfillment(String fulfillment) { this.fulfillment = fulfillment; }
+
+    public LocalDateTime getReceiveAt() { return receiveAt; }
+    public void setReceiveAt(LocalDateTime receiveAt) { this.receiveAt = receiveAt; }
+
+    public Long getPickupBranchId() { return pickupBranchId; }
+    public void setPickupBranchId(Long pickupBranchId) { this.pickupBranchId = pickupBranchId; }
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 

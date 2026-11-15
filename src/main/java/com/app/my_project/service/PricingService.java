@@ -254,6 +254,11 @@ public class PricingService {
             double subtotal,
             double shipping,
             double total) {
+
+        /** ตะกร้าเดียวกันแต่ไม่มีค่าส่ง (ลูกค้ามารับที่ร้าน) */
+        public PricedCart withoutShipping() {
+            return new PricedCart(lines, subtotal, 0.0, subtotal);
+        }
     }
 
     /** ตะกร้ามีปัญหา — ควรตอบ 400 ให้ลูกค้าแก้ */
