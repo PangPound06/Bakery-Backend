@@ -56,6 +56,8 @@ public class DineInBillService {
     /** เวลาสั่งอาหารของบุฟเฟต์ นับจากออเดอร์แรกของมื้อ */
     public static final Duration BUFFET_DURATION = Duration.ofMinutes(100);
     private static final int MAX_TABLE_NO_LENGTH = 10;
+    /** หมายเหตุถึงครัวยาวได้ไม่เกินนี้ (ตรงกับคอลัมน์ tb_dinein_orders.note) */
+    public static final int MAX_NOTE_LENGTH = 200;
 
     private static final String DINE_IN = "dine-in";
     private static final String SERVED = "completed";
@@ -165,14 +167,16 @@ public class DineInBillService {
      *
      * @param requestedType ประเภทการทานที่ลูกค้าเลือก — ใช้เฉพาะออเดอร์แรกของมื้อ
      *                      ออเดอร์ถัดไปใช้ประเภทของมื้อเสมอ (กันสลับเป็น à la carte เพื่อเลี่ยงเวลาบุฟเฟต์)
-     * @throws BillException ไม่ระบุโต๊ะ / บุฟเฟต์หมดเวลาสั่งแล้ว
+     * @param note          หมายเหตุถึงครัว (ไม่บังคับ, ไม่เกิน MAX_NOTE_LENGTH ตัวอักษร)
+     * @throws BillException ไม่ระบุโต๊ะ / หมายเหตุยาวเกิน / บุฟเฟต์หมดเวลาสั่งแล้ว
      * @throws PricingService.CartValidationException ตะกร้าว่าง / ของหมด / ปิดขาย
      */
     @Transactional
-    public DineInOrderEntity placeTableOrder(String email, String tableNo, DineType requestedType) {
+    public DineInOrderEntity placeTableOrder(String email, String tableNo, DineType requestedType, String note) {
         String table = tableNo == null ? "" : tableNo.trim();
         if (table.isEmpty() || table.length() > MAX_TABLE_NO_LENGTH)
             throw new BillException(HttpStatus.BAD_REQUEST, "กรุณาระบุเลขโต๊ะ");
+        String kitchenNote = cleanNote(note);
 
         Optional<DiningSession> session = currentSession(email, table);
         if (session.isPresent() && !session.get().canOrderAt(now()))
@@ -186,6 +190,7 @@ public class DineInBillService {
         order.setEmail(email);
         order.setTableNo(table);
         order.setDineType(dineType.value());
+        order.setNote(kitchenNote);
         order.setSubtotal(cart.subtotal());
         order.setTotal(cart.subtotal());
         order.setOrderStatus("pending");
@@ -239,11 +244,12 @@ public class DineInBillService {
         Set<Long> locked = paymentReconciler.settleAwaiting(email, DINE_IN);
         rejectIfPaymentInProgress(email, locked);
 
-        List<DineInOrderEntity> served = activeTableOrders(email, tableNo).stream()
-                .filter(o -> SERVED.equals(o.getOrderStatus()))
-                .toList();
+        // เก็บเงินทีเดียวทั้งมื้อ — ถ้ามีรอบที่ครัวยังทำไม่เสร็จ ลูกค้าจะได้ไม่จ่ายขาดรอบนั้นไป
+        List<DineInOrderEntity> served = activeTableOrders(email, tableNo);
         if (served.isEmpty())
-            throw new BillException(HttpStatus.BAD_REQUEST, "ไม่มีออเดอร์ที่เสร็จแล้วสำหรับเรียกเก็บเงิน");
+            throw new BillException(HttpStatus.BAD_REQUEST, "ไม่มีออเดอร์สำหรับเรียกเก็บเงิน");
+        if (served.stream().anyMatch(o -> !SERVED.equals(o.getOrderStatus())))
+            throw new BillException(HttpStatus.CONFLICT, "ยังมีรอบที่ครัวกำลังทำ เช็กบิลได้เมื่อทุกรอบเสร็จแล้ว");
 
         OrderEntity bill = reusableBill(email, locked);
         double total = dineType == DineType.BUFFET
@@ -291,6 +297,23 @@ public class DineInBillService {
                 .filter(Objects::nonNull)
                 .min(Comparator.naturalOrder())
                 .map(start -> new DiningSession(recordedTypeOf(active).orElse(DineType.ALACARTE), start));
+    }
+
+    /**
+     * หมายเหตุถึงครัว: ตัดช่องว่างหัวท้าย และอักขระควบคุม (ขึ้นบรรทัดใหม่ / tab) ให้เป็นช่องว่างเดียว
+     *
+     * @return null ถ้าไม่มีข้อความ
+     * @throws BillException ยาวเกิน MAX_NOTE_LENGTH
+     */
+    static String cleanNote(String note) {
+        if (note == null)
+            return null;
+        String cleaned = note.replaceAll("\\p{Cntrl}+", " ").replaceAll("\\s{2,}", " ").trim();
+        if (cleaned.isEmpty())
+            return null;
+        if (cleaned.length() > MAX_NOTE_LENGTH)
+            throw new BillException(HttpStatus.BAD_REQUEST, "หมายเหตุถึงครัวยาวได้ไม่เกิน " + MAX_NOTE_LENGTH + " ตัวอักษร");
+        return cleaned;
     }
 
     /** เวลาปัจจุบันของ server (ฉีด Clock เข้ามาเพื่อให้ทดสอบเรื่องเวลาได้) */

@@ -100,7 +100,7 @@ class DineInOrderControllerTest {
             mockUser("user@example.com");
             DineInOrderEntity saved = makeOrder(1L, "user@example.com", "5", "pending", null);
             saved.setOrdCode("ORD1");
-            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.ALACARTE)).thenReturn(saved);
+            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.ALACARTE, null)).thenReturn(saved);
 
             ResponseEntity<?> response = controller.createOrder(Map.of("tableNo", "5", "total", 1));
 
@@ -112,13 +112,29 @@ class DineInOrderControllerTest {
         @DisplayName("ตะกร้าว่าง → 400 พร้อมข้อความ")
         void createOrder_emptyCart_returns400() {
             mockUser("user@example.com");
-            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.ALACARTE))
+            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.ALACARTE, null))
                     .thenThrow(new PricingService.CartValidationException("ตะกร้าสินค้าว่าง"));
 
             ResponseEntity<?> response = controller.createOrder(Map.of("tableNo", "5"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat(response.getBody()).asString().contains("ตะกร้าสินค้าว่าง");
+        }
+
+        @Test
+        @DisplayName("ส่งหมายเหตุถึงครัวต่อให้ service")
+        void createOrder_passesKitchenNote() {
+            mockUser("user@example.com");
+            DineInOrderEntity saved = makeOrder(1L, "user@example.com", "5", "pending", null);
+            saved.setOrdCode("ORD1");
+            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.BUFFET, "ไม่หวาน"))
+                    .thenReturn(saved);
+
+            ResponseEntity<?> response = controller.createOrder(
+                    Map.of("tableNo", "5", "dineType", "buffet", "note", "ไม่หวาน"));
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBody()).asString().contains("ORD1");
         }
     }
 

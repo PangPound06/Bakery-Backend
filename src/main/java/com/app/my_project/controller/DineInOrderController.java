@@ -92,14 +92,16 @@ public class DineInOrderController {
     /**
      * ส่งตะกร้าทานในร้านเข้าครัว
      *
-     * body: { tableNo, dineType } — รายการและราคามาจากตะกร้าทานในร้านของลูกค้า (คิดราคาที่ server)
+     * body: { tableNo, dineType, note } — รายการและราคามาจากตะกร้าทานในร้านของลูกค้า (คิดราคาที่ server)
+     * note = หมายเหตุถึงครัว (ไม่บังคับ)
      * dineType ใช้เฉพาะออเดอร์แรกของมื้อ / บุฟเฟต์ที่หมดเวลาแล้ว → 409
      */
     @PostMapping("/orders")
     public ResponseEntity<?> createOrder(@RequestBody Map<String, Object> request) {
         try {
             DineInOrderEntity saved = billService.placeTableOrder(currentEmail(), asString(request.get("tableNo")),
-                    DineInBillService.DineType.parse(asString(request.get("dineType"))));
+                    DineInBillService.DineType.parse(asString(request.get("dineType"))),
+                    asString(request.get("note")));
             return ResponseEntity.ok(Map.of(
                     "success", true,
                     "orderId", saved.getId(),
@@ -219,6 +221,8 @@ public class DineInOrderController {
                 o.put("ordCode", order.getOrdCode());
                 o.put("orderStatus", order.getOrderStatus());
                 o.put("tableNo", order.getTableNo());
+                o.put("note", order.getNote());
+                o.put("dineType", order.getDineType());
                 o.put("total", order.getTotal());
                 o.put("subtotal", order.getSubtotal());
                 o.put("createdAt", order.getCreatedAt().toString());
@@ -244,6 +248,8 @@ public class DineInOrderController {
             o.put("ordCode", order.getOrdCode());
             o.put("email", order.getEmail());
             o.put("tableNo", order.getTableNo());
+            o.put("note", order.getNote());
+            o.put("dineType", order.getDineType());
             o.put("orderStatus", order.getOrderStatus());
             o.put("total", order.getTotal());
             o.put("subtotal", order.getSubtotal());
@@ -265,6 +271,8 @@ public class DineInOrderController {
             o.put("ordCode", order.getOrdCode());
             o.put("email", order.getEmail());
             o.put("tableNo", order.getTableNo());
+            o.put("note", order.getNote());
+            o.put("dineType", order.getDineType());
             o.put("orderStatus", order.getOrderStatus());
             o.put("total", order.getTotal());
             o.put("subtotal", order.getSubtotal());

@@ -112,10 +112,11 @@ class DineInBillServiceTest {
                 return o;
             });
 
-            DineInOrderEntity saved = service.placeTableOrder(EMAIL, " 5 ", DineInBillService.DineType.ALACARTE);
+            DineInOrderEntity saved = service.placeTableOrder(EMAIL, " 5 ", DineInBillService.DineType.ALACARTE, "  ไม่หวาน\n แยกจาน ");
 
             assertThat(saved.getTableNo()).isEqualTo("5");
             assertThat(saved.getDineType()).isEqualTo("alacarte");
+            assertThat(saved.getNote()).isEqualTo("ไม่หวาน แยกจาน");
             assertThat(saved.getTotal()).isEqualTo(560.0);
             assertThat(saved.getOrdCode()).isEqualTo(new OrderCodeGenerator().generate(3L));
             ArgumentCaptor<DineInOrderItemEntity> item = ArgumentCaptor.forClass(DineInOrderItemEntity.class);
@@ -129,9 +130,26 @@ class DineInBillServiceTest {
         @Test
         @DisplayName("ไม่ระบุโต๊ะ → 400 ไม่แตะตะกร้า")
         void missingTable_rejected() {
-            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "  ", DineInBillService.DineType.ALACARTE))
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "  ", DineInBillService.DineType.ALACARTE, null))
                     .isInstanceOf(DineInBillService.BillException.class);
             verifyNoInteractions(pricingService, cartService);
+        }
+
+        @Test
+        @DisplayName("หมายเหตุยาวเกิน 200 ตัวอักษร → 400 ไม่แตะตะกร้า")
+        void noteTooLong_rejected() {
+            String longNote = "ก".repeat(DineInBillService.MAX_NOTE_LENGTH + 1);
+
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.ALACARTE, longNote))
+                    .isInstanceOf(DineInBillService.BillException.class);
+            verifyNoInteractions(pricingService, cartService, stockService);
+        }
+
+        @Test
+        @DisplayName("หมายเหตุว่าง / มีแต่ช่องว่าง → ไม่บันทึก (null)")
+        void blankNote_isNull() {
+            assertThat(DineInBillService.cleanNote("   \n ")).isNull();
+            assertThat(DineInBillService.cleanNote(null)).isNull();
         }
     }
 
@@ -159,7 +177,7 @@ class DineInBillServiceTest {
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
                     .thenReturn(List.of(buffetOrder(1L, NOW.minusMinutes(100))));
 
-            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET))
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET, null))
                     .isInstanceOfSatisfying(DineInBillService.BillException.class,
                             e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
             verifyNoInteractions(pricingService, stockService, cartService);
@@ -172,7 +190,7 @@ class DineInBillServiceTest {
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(
                     buffetOrder(2L, NOW.minusMinutes(5)), buffetOrder(1L, NOW.minusMinutes(99))));
 
-            DineInOrderEntity saved = service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET);
+            DineInOrderEntity saved = service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET, null);
 
             assertThat(saved.getDineType()).isEqualTo("buffet");
             assertThat(saved.getCreatedAt()).isEqualTo(NOW);
@@ -184,7 +202,7 @@ class DineInBillServiceTest {
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
                     .thenReturn(List.of(buffetOrder(1L, NOW.minusMinutes(120))));
 
-            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.ALACARTE))
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.ALACARTE, null))
                     .isInstanceOf(DineInBillService.BillException.class);
         }
 
@@ -197,7 +215,7 @@ class DineInBillServiceTest {
             old.setCreatedAt(NOW.minusHours(5));
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(old));
 
-            assertThat(service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET).getDineType())
+            assertThat(service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET, null).getDineType())
                     .isEqualTo("alacarte");
         }
 
@@ -235,12 +253,12 @@ class DineInBillServiceTest {
     class PrepareBill {
 
         @Test
-        @DisplayName("à la carte → ยอดรวมออเดอร์ที่เสิร์ฟแล้ว ผูกออเดอร์ + คัดลอกรายการเป็นชิ้น")
+        @DisplayName("à la carte → ยอดรวมทุกรอบ ผูกออเดอร์ + คัดลอกรายการเป็นชิ้น")
         void alaCarte_sumsServedOrders() {
             echoSaves();
             DineInOrderEntity served = tableOrder(1L, "5", "completed", 120.0);
-            DineInOrderEntity cooking = tableOrder(2L, "5", "preparing", 80.0);
-            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(served, cooking));
+            DineInOrderEntity other = tableOrder(2L, "5", "completed", 80.0);
+            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(served, other));
             DineInOrderItemEntity item = new DineInOrderItemEntity();
             item.setProductId(7L);
             item.setQuantity(1);
@@ -251,12 +269,12 @@ class DineInBillServiceTest {
             OrderEntity bill = service.prepareBill(EMAIL, "5", DineInBillService.DineType.ALACARTE, 1,
                     CheckoutMethod.CARD);
 
-            assertThat(bill.getTotal()).isEqualTo(120.0);
+            assertThat(bill.getTotal()).isEqualTo(200.0);
             assertThat(bill.getPaymentMethod()).isEqualTo(PaymentMethods.CARD);
             assertThat(bill.getPaymentStatus()).isEqualTo(PaymentStateService.AWAITING);
             assertThat(bill.getOrderType()).isEqualTo("dine-in");
             assertThat(served.getBillOrderId()).isEqualTo(50L);
-            assertThat(cooking.getBillOrderId()).isNull();
+            assertThat(other.getBillOrderId()).isEqualTo(50L);
             ArgumentCaptor<OrderItemEntity> copy = ArgumentCaptor.forClass(OrderItemEntity.class);
             verify(orderItemRepository).save(copy.capture());
             assertThat(copy.getValue().getQuantity()).isEqualTo(8);
@@ -307,15 +325,25 @@ class DineInBillServiceTest {
         }
 
         @Test
-        @DisplayName("ไม่มีออเดอร์ที่เสิร์ฟแล้ว → 400")
-        void nothingServed() {
-            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
-                    .thenReturn(List.of(tableOrder(1L, "5", "pending", 50.0)));
-
+        @DisplayName("ยังไม่ได้สั่งอะไร → 400")
+        void nothingOrdered() {
             assertThatThrownBy(() -> service.prepareBill(EMAIL, "5", DineInBillService.DineType.ALACARTE, 1,
                     CheckoutMethod.PROMPTPAY))
                     .isInstanceOfSatisfying(DineInBillService.BillException.class,
                             e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+
+        @Test
+        @DisplayName("ยังมีรอบที่ครัวทำไม่เสร็จ → 409 ไม่ออกบิล (กันจ่ายขาดรอบ)")
+        void roundStillCooking_conflict() {
+            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(
+                    tableOrder(1L, "5", "completed", 120.0), tableOrder(2L, "5", "preparing", 80.0)));
+
+            assertThatThrownBy(() -> service.prepareBill(EMAIL, "5", DineInBillService.DineType.ALACARTE, 1,
+                    CheckoutMethod.CARD))
+                    .isInstanceOfSatisfying(DineInBillService.BillException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+            verify(orderRepository, never()).save(any());
         }
 
         @Test

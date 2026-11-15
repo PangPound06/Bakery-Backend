@@ -36,6 +36,18 @@ public class DineInOrderEntity {
     @Column(name = "dine_type")
     private String dineType;
 
+    /** หมายเหตุถึงครัวของรอบนี้ เช่น "ไม่หวาน แยกจาน" (null = ไม่มี) */
+    @Column(name = "note", length = 200)
+    private String note;
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
+    }
+
     public String getDineType() {
         return dineType;
     }
