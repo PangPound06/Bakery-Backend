@@ -52,6 +52,7 @@ class DineInBillServiceTest {
     @Mock private CartService cartService;
     @Mock private PaymentStateService paymentStateService;
     @Mock private PaymentReconciler paymentReconciler;
+    @Mock private OrderCodeReservationRepository reservationRepository;
 
     private static final ZoneId BANGKOK = ZoneId.of("Asia/Bangkok");
     /** เวลาปัจจุบันที่ใช้ทดสอบ — 20:00 */
@@ -65,7 +66,7 @@ class DineInBillServiceTest {
         service = new DineInBillService(dineInOrderRepository, dineInOrderItemRepository, orderRepository,
                 orderItemRepository, pricingService, stockService, cartService, paymentStateService,
                 paymentReconciler, new OrderCodeGenerator(),
-                new OrderCodeService(mock(OrderCodeReservationRepository.class), orderRepository, new OrderCodeGenerator()),
+                new OrderCodeService(reservationRepository, orderRepository, new OrderCodeGenerator()),
                 new ProductQuantityHelper(), fixed);
     }
 
@@ -374,6 +375,90 @@ class DineInBillServiceTest {
             assertThat(bill.getOrdCode()).isEqualTo("ORD-KEEP");
             verify(paymentStateService).discardUnpaid(eq(10L), any());
             verify(orderItemRepository).deleteByOrderId(12L);
+        }
+    }
+
+    // ═════════════════════════════════════════════════════════════════
+    @Nested
+    @DisplayName("เลขบิล — เปลี่ยนเมื่อจ่ายสำเร็จเท่านั้น (BUSINESS_RULES.md ข้อ 1)")
+    class BillOrderCode {
+
+        private static final String KEY = EMAIL + "|dine-in";
+
+        /** รอบก่อนลูกค้ายกเลิก/ไม่ได้จ่าย → เลข ORD-OLD ถูกจองไว้ให้ลูกค้าคนนี้ */
+        private void reserved(String code) {
+            com.app.my_project.entity.OrderCodeReservationEntity r = new com.app.my_project.entity.OrderCodeReservationEntity();
+            r.setKey(KEY);
+            r.setEmail(EMAIL);
+            r.setOrderType("dine-in");
+            r.setOrdCode(code);
+            when(reservationRepository.findById(KEY)).thenReturn(java.util.Optional.of(r));
+            when(reservationRepository.claim(KEY, code)).thenReturn(1);
+        }
+
+        @Test
+        @DisplayName("à la carte: เรียกบิลใหม่หลังยกเลิกรอบก่อน → ได้เลขบิลเดิม")
+        void alaCarte_reusesReservedCode() {
+            echoSaves();
+            reserved("ORD-OLD");
+            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
+                    .thenReturn(List.of(tableOrder(1L, "5", "completed", 120.0)));
+
+            OrderEntity bill = service.prepareBill(EMAIL, "5", DineInBillService.DineType.ALACARTE, 1,
+                    CheckoutMethod.PROMPTPAY);
+
+            assertThat(bill.getOrdCode()).isEqualTo("ORD-OLD");
+        }
+
+        @Test
+        @DisplayName("บุฟเฟต์: เรียกบิลใหม่หลังยกเลิกรอบก่อน → ได้เลขบิลเดิม")
+        void buffet_reusesReservedCode() {
+            echoSaves();
+            reserved("ORD-OLD");
+            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
+                    .thenReturn(List.of(tableOrder(1L, "5", "completed", 0.0)));
+
+            OrderEntity bill = service.prepareBill(EMAIL, "5", DineInBillService.DineType.BUFFET, 2,
+                    CheckoutMethod.CARD);
+
+            assertThat(bill.getOrdCode()).isEqualTo("ORD-OLD");
+        }
+
+        @Test
+        @DisplayName("ไม่มีเลขค้าง (บิลแรก หรือมื้อก่อนจ่ายสำเร็จแล้ว) → ได้เลขใหม่")
+        void noReservation_generatesNewCode() {
+            echoSaves();
+            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
+                    .thenReturn(List.of(tableOrder(1L, "5", "completed", 120.0)));
+
+            OrderEntity bill = service.prepareBill(EMAIL, "5", DineInBillService.DineType.ALACARTE, 1,
+                    CheckoutMethod.PROMPTPAY);
+
+            assertThat(bill.getOrdCode()).isEqualTo(new OrderCodeGenerator().generate(50L));
+        }
+
+        @Test
+        @DisplayName("บิลรอจ่ายแถวเดิมยังอยู่ (สลับวิธีจ่าย) → เขียนทับแถวเดิม เลขไม่เปลี่ยน")
+        void switchingMethod_keepsSameBillRow() {
+            echoSaves();
+            OrderEntity open = new OrderEntity();
+            open.setId(40L);
+            open.setOrdCode("ORD-KEEP");
+            open.setOrderType("dine-in");
+            open.setPaymentStatus(PaymentStateService.AWAITING);
+            when(orderRepository.findByEmailAndPaymentStatus(EMAIL, PaymentStateService.VERIFYING))
+                    .thenReturn(List.of());
+            when(orderRepository.findByEmailAndPaymentStatus(EMAIL, PaymentStateService.AWAITING))
+                    .thenReturn(List.of(open));
+            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
+                    .thenReturn(List.of(tableOrder(1L, "5", "completed", 120.0)));
+
+            OrderEntity bill = service.prepareBill(EMAIL, "5", DineInBillService.DineType.BUFFET, 2,
+                    CheckoutMethod.TRANSFER);
+
+            assertThat(bill.getId()).isEqualTo(40L);
+            assertThat(bill.getOrdCode()).isEqualTo("ORD-KEEP");
+            verifyNoInteractions(reservationRepository);
         }
     }
 }
