@@ -12,6 +12,7 @@ import com.app.my_project.entity.OrderItemEntity;
 import com.app.my_project.repository.DineInOrderItemRepository;
 import com.app.my_project.repository.DineInOrderRepository;
 import com.app.my_project.repository.OrderItemRepository;
+import com.app.my_project.repository.OrderCodeReservationRepository;
 import com.app.my_project.repository.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -63,7 +64,9 @@ class DineInBillServiceTest {
         Clock fixed = Clock.fixed(NOW.atZone(BANGKOK).toInstant(), BANGKOK);
         service = new DineInBillService(dineInOrderRepository, dineInOrderItemRepository, orderRepository,
                 orderItemRepository, pricingService, stockService, cartService, paymentStateService,
-                paymentReconciler, new OrderCodeGenerator(), new ProductQuantityHelper(), fixed);
+                paymentReconciler, new OrderCodeGenerator(),
+                new OrderCodeService(mock(OrderCodeReservationRepository.class), orderRepository, new OrderCodeGenerator()),
+                new ProductQuantityHelper(), fixed);
     }
 
     private static DineInOrderEntity buffetOrder(long id, LocalDateTime createdAt) {

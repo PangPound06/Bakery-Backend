@@ -72,17 +72,20 @@ public class PaymentStateService {
     private final StockService stockService;
     private final CartService cartService;
     private final JdbcTemplate jdbcTemplate;
+    private final OrderCodeService orderCodeService;
 
     public PaymentStateService(OrderRepository orderRepository,
             OrderItemRepository orderItemRepository,
             StockService stockService,
             CartService cartService,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate,
+            OrderCodeService orderCodeService) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.stockService = stockService;
         this.cartService = cartService;
         this.jdbcTemplate = jdbcTemplate;
+        this.orderCodeService = orderCodeService;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -277,6 +280,8 @@ public class PaymentStateService {
     private void finalizePaid(OrderEntity order) {
         order.setPaymentStatus(PAID);
         orderRepository.save(order);
+        // สั่งซื้อสำเร็จ — order ถัดไปของลูกค้าได้เลขใหม่ (BUSINESS_RULES.md)
+        orderCodeService.forget(order.getEmail(), order.getOrderType());
 
         cartService.clear(order.getEmail(), CartMode.forOrderType(order.getOrderType()));
         closeDineInOrders(order.getId());
@@ -318,6 +323,8 @@ public class PaymentStateService {
         }
         orderItemRepository.deleteByOrderId(order.getId());
         orderRepository.delete(order);
+        // ยังสั่งซื้อไม่สำเร็จ — รอบถัดไปของลูกค้าคนเดิมต้องได้เลขนี้ (BUSINESS_RULES.md)
+        orderCodeService.remember(order);
 
         log.info("🗑️ ลบรอบจ่ายเงินที่ไม่ได้เงิน order {} ({}) ของ {}: {}",
                 order.getId(), order.getOrdCode(), order.getEmail(), reason);

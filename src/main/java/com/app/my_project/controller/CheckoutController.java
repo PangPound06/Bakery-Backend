@@ -67,6 +67,7 @@ public class CheckoutController {
     private final ReceiveDetailsService receiveDetailsService;
     private final ReceiveSlotService receiveSlotService;
     private final StoreBranchService storeBranchService;
+    private final OrderCodeService orderCodeService;
 
     public CheckoutController(CurrentUser currentUser,
             OrderRepository orderRepository,
@@ -80,7 +81,8 @@ public class CheckoutController {
             TransferSlipService transferSlipService,
             ReceiveDetailsService receiveDetailsService,
             ReceiveSlotService receiveSlotService,
-            StoreBranchService storeBranchService) {
+            StoreBranchService storeBranchService,
+            OrderCodeService orderCodeService) {
         this.currentUser = currentUser;
         this.orderRepository = orderRepository;
         this.orderService = orderService;
@@ -94,6 +96,7 @@ public class CheckoutController {
         this.receiveDetailsService = receiveDetailsService;
         this.receiveSlotService = receiveSlotService;
         this.storeBranchService = storeBranchService;
+        this.orderCodeService = orderCodeService;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -228,6 +231,8 @@ public class CheckoutController {
                 email, locked, toCartLines(cart), cart.subtotal(), cart.shipping(), cart.total());
         if (order == null) {
             order = orderService.createOrder(email, buildOrderRequest(cart, method, receive));
+            // แถวใหม่ แต่ถ้ารอบก่อนยังไม่สำเร็จ ใช้เลขเดิม — เลขเปลี่ยนเมื่อสั่งซื้อสำเร็จเท่านั้น
+            order.setOrdCode(orderCodeService.codeForNewOrder(email, "online", order.getId()));
         } else {
             // รายการกับ stock ถูกเขียนใหม่ใน prepareForNewIntent แล้ว
             order.setPaymentMethod(method.storedValue());

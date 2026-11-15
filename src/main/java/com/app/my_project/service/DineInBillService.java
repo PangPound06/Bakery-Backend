@@ -129,6 +129,7 @@ public class DineInBillService {
     private final PaymentStateService paymentStateService;
     private final PaymentReconciler paymentReconciler;
     private final OrderCodeGenerator codeGenerator;
+    private final OrderCodeService orderCodeService;
     private final ProductQuantityHelper qtyHelper;
     private final Clock clock;
 
@@ -142,6 +143,7 @@ public class DineInBillService {
             PaymentStateService paymentStateService,
             PaymentReconciler paymentReconciler,
             OrderCodeGenerator codeGenerator,
+            OrderCodeService orderCodeService,
             ProductQuantityHelper qtyHelper,
             Clock clock) {
         this.dineInOrderRepository = dineInOrderRepository;
@@ -154,6 +156,7 @@ public class DineInBillService {
         this.paymentStateService = paymentStateService;
         this.paymentReconciler = paymentReconciler;
         this.codeGenerator = codeGenerator;
+        this.orderCodeService = orderCodeService;
         this.qtyHelper = qtyHelper;
         this.clock = clock;
     }
@@ -275,7 +278,8 @@ public class DineInBillService {
         bill.setCreatedAt(now());
         OrderEntity saved = orderRepository.save(bill);
         if (saved.getOrdCode() == null || saved.getOrdCode().isBlank()) {
-            saved.setOrdCode(codeGenerator.generate(saved.getId()));
+            // บิลใหม่ แต่ถ้ารอบก่อนยังไม่ได้เงิน ใช้เลขเดิม — เลขเปลี่ยนเมื่อจ่ายสำเร็จเท่านั้น (BUSINESS_RULES.md)
+            saved.setOrdCode(orderCodeService.codeForNewOrder(email, DINE_IN, saved.getId()));
             saved = orderRepository.save(saved);
         }
 

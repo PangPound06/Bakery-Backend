@@ -36,6 +36,7 @@ class PaymentStateServiceDiscardTest {
     @Mock private StockService stockService;
     @Mock private CartService cartService;
     @Mock private JdbcTemplate jdbcTemplate;
+    @Mock private OrderCodeService orderCodeService;
 
     @InjectMocks
     private PaymentStateService service;
