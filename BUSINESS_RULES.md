@@ -112,6 +112,8 @@
 ## 7. หน้าเว็บ (frontend)
 
 - ใช้สีและตัวอักษรจาก token ใน `my-app/app/globals.css` เท่านั้น (`bg-brick`, `text-ink`, `font-display` …) ห้ามใช้สี Tailwind เดิม (amber/orange/gray …) หรือ hex ใหม่
+- **ยกเว้นหลังร้าน (admin)** — `app/admin/**`, `components/admin/**`, `components/layout/AdminSidebar.tsx` ใช้ชุดสีเดิม (amber/orange/gray) ตามที่เจ้าของร้านสั่ง ห้ามเปลี่ยนเป็น token
+  ของที่ใช้ร่วมกับหน้าลูกค้า: `Pagination` ส่ง `tone="admin"` · ป้ายสถานะจ่ายใช้ `adminPaymentStatusBadge`
 - ปุ่มใช้ `components/ds` (Button, ChoiceCard, Dialog …) — ปุ่มหลักสีส้มอิฐมีได้ปุ่มเดียวต่อหน้าจอ ปุ่มเป็นทรงแคปซูล
 - **ห้ามข้อความ/ปุ่มทับรูปหรือทับกันเอง** — ห้ามวางรูปแบบ absolute ใต้ข้อความ ให้แยกคนละช่องใน grid/flex
 - ต้องดูทั้งจอมือถือ (กว้าง 393px) และจอคอม (1440px) ก่อนส่งงานทุกครั้ง รวมถึงชื่อสินค้ายาว ๆ
