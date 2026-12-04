@@ -299,8 +299,8 @@ public class CartController {
                             if (totalInCart + quantityToAdd > 10) {
                                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                                         .body(java.util.Collections.singletonMap("error",
-                                                "สินค้าทำสดสั่งได้รวมสูงสุด 10 แก้ว (ในตะกร้ามีแล้ว " + totalInCart
-                                                        + " แก้ว)"));
+                                                "สินค้าทำสดสั่งได้รวมไม่เกิน 10 ต่อเมนู (ในตะกร้ามีแล้ว " + totalInCart
+                                                        + ")"));
                             }
                         }
                     }
@@ -471,7 +471,7 @@ public class CartController {
 
             if (currentStock == 9999L && request.getQuantity() > 10)
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                        .body(java.util.Collections.singletonMap("error", "สินค้าทำสดสั่งได้สูงสุด 10 ชิ้น"));
+                        .body(java.util.Collections.singletonMap("error", "สินค้าทำสดสั่งได้ไม่เกิน 10 ต่อเมนู"));
 
             int displayQty = getDisplayQty(request.getQuantity(), selectedOpt);
             double newSubtotal = displayQty * price;
