@@ -1,5 +1,6 @@
 package com.app.my_project.entity;
 
+import com.app.my_project.notification.StatusChangeListener;
 import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -16,6 +17,7 @@ import java.time.LocalTime;
  * - @Column(unique = true) ที่ reservationCode (กัน duplicate code)
  */
 @Entity
+@EntityListeners(StatusChangeListener.class) // แจ้งเตือนลูกค้าเมื่อสถานะเปลี่ยน
 @Table(name = "tb_reservations", indexes = {
         @Index(name = "idx_reservations_email", columnList = "email"),
         @Index(name = "idx_reservations_date", columnList = "reservation_date"),

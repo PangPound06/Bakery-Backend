@@ -1,5 +1,6 @@
 package com.app.my_project.entity;
 
+import com.app.my_project.notification.StatusChangeListener;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
@@ -14,6 +15,7 @@ import java.time.LocalDateTime;
  *  ช่วยให้ query เร็วขึ้นมากเมื่อตารางใหญ่
  */
 @Entity
+@EntityListeners(StatusChangeListener.class) // แจ้งเตือนลูกค้าเมื่อสถานะเปลี่ยน
 @Table(name = "tb_orders", indexes = {
         @Index(name = "idx_orders_email", columnList = "email"),
         @Index(name = "idx_orders_created_at", columnList = "created_at"),

@@ -1,9 +1,11 @@
 package com.app.my_project.entity;
 
+import com.app.my_project.notification.StatusChangeListener;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
 @Entity
+@EntityListeners(StatusChangeListener.class) // แจ้งเตือนลูกค้าเมื่อสถานะเปลี่ยน
 @Table(name = "tb_dinein_orders", indexes = {
         @Index(name = "idx_dinein_email", columnList = "email"),
         @Index(name = "idx_dinein_order_status", columnList = "order_status"),
