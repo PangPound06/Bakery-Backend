@@ -300,6 +300,8 @@ public class OrderController {
                     .body(Map.of("error", "ยกเลิกคำสั่งซื้อผ่านปุ่มยกเลิก เพื่อให้ระบบคืน stock"));
             case PAYMENT_REQUIRED -> ResponseEntity.status(409)
                     .body(Map.of("error", "คำสั่งซื้อออนไลน์นี้ยังไม่ได้รับชำระเงิน"));
+            case USE_DELIVERY -> ResponseEntity.status(409)
+                    .body(Map.of("error", "ออเดอร์จัดส่งเปลี่ยนเป็นกำลังจัดส่ง/จัดส่งสำเร็จได้ที่หน้า Delivery (Rider) เท่านั้น"));
         };
     }
 

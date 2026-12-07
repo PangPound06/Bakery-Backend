@@ -25,6 +25,14 @@ public enum Fulfillment {
         return value;
     }
 
+    /**
+     * order ออนไลน์แบบจัดส่งถึงบ้าน (ไม่ใช่มารับที่ร้าน) — ช่วงกำลังจัดส่ง/จัดส่งสำเร็จเป็นงานของไรเดอร์ (ระบบจัดส่ง)
+     * fulfillment ว่าง = order เก่า ถือเป็นจัดส่ง
+     */
+    public static boolean isHomeDelivery(String orderType, String fulfillment) {
+        return "online".equalsIgnoreCase(orderType) && parse(fulfillment).orElse(DELIVERY) == DELIVERY;
+    }
+
     /** ไม่ส่งมา = จัดส่ง (พฤติกรรมเดิม) / ค่าที่ไม่รู้จัก = empty */
     public static Optional<Fulfillment> parse(String raw) {
         if (raw == null || raw.isBlank())

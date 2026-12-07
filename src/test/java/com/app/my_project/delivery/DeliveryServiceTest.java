@@ -83,7 +83,7 @@ class DeliveryServiceTest {
     @DisplayName("OrderService ไม่ยอม (ยังไม่จ่าย) → PAYMENT_REQUIRED ไม่สร้างการติดตาม")
     void unpaid_blockedByOrderService() {
         order("confirmed", "delivery");
-        when(orderService.updateStatus(7L, "shipping", null)).thenReturn(OrderService.UpdateStatusResult.PAYMENT_REQUIRED);
+        when(orderService.updateDeliveryStatus(7L, "shipping")).thenReturn(OrderService.UpdateStatusResult.PAYMENT_REQUIRED);
 
         assertThat(service.start(7L).outcome()).isEqualTo(DeliveryService.Outcome.PAYMENT_REQUIRED);
         verify(tracking, never()).save(any());
@@ -93,7 +93,7 @@ class DeliveryServiceTest {
     @DisplayName("เริ่มส่ง: สถานะเป็น shipping ผ่าน OrderService + ออกจากสาขาที่ใกล้ลูกค้าที่สุด")
     void start_nearestBranch() {
         order("preparing", "delivery");
-        when(orderService.updateStatus(7L, "shipping", null)).thenReturn(OrderService.UpdateStatusResult.SUCCESS);
+        when(orderService.updateDeliveryStatus(7L, "shipping")).thenReturn(OrderService.UpdateStatusResult.SUCCESS);
         when(tracking.findById(7L)).thenReturn(Optional.empty());
         StoreBranchEntity near = branch(1, 13.76, 100.50);
         StoreBranchEntity far = branch(2, 12.93, 100.88);
@@ -132,11 +132,11 @@ class DeliveryServiceTest {
     @DisplayName("ส่งสำเร็จ: เปลี่ยนเป็น delivered ผ่าน OrderService")
     void complete() {
         order("shipping", "delivery");
-        when(orderService.updateStatus(7L, "delivered", null)).thenReturn(OrderService.UpdateStatusResult.SUCCESS);
+        when(orderService.updateDeliveryStatus(7L, "delivered")).thenReturn(OrderService.UpdateStatusResult.SUCCESS);
         when(tracking.findById(7L)).thenReturn(Optional.empty());
 
         assertThat(service.complete(7L).outcome()).isEqualTo(DeliveryService.Outcome.OK);
-        verify(orderService).updateStatus(7L, "delivered", null);
+        verify(orderService).updateDeliveryStatus(7L, "delivered");
     }
 
     @Test

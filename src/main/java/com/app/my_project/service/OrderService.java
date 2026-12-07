@@ -1,5 +1,6 @@
 package com.app.my_project.service;
 
+import com.app.my_project.common.Fulfillment;
 import com.app.my_project.common.OrderCodeGenerator;
 import com.app.my_project.entity.DineInOrderEntity;
 import com.app.my_project.entity.OrderEntity;
@@ -172,8 +173,16 @@ public class OrderService {
          * order ออนไลน์: สถานะจ่ายเงินเปลี่ยนได้จาก Stripe หรือการยืนยันยอดโอนเท่านั้น
          * และห้ามเดินหน้าไปเตรียม/ส่งของทั้งที่ยังไม่ได้เงิน
          */
-        PAYMENT_REQUIRED
+        PAYMENT_REQUIRED,
+        /**
+         * order ออนไลน์แบบจัดส่ง: "กำลังจัดส่ง" / "จัดส่งสำเร็จ" เปลี่ยนได้ที่ระบบจัดส่ง (หน้า Delivery) เท่านั้น
+         * ไม่ให้มีสองทางที่ผลไม่เท่ากัน (ทางนี้ไม่วางเส้นทาง/ไม่ปิดงานติดตาม) — BUSINESS_RULES.md ข้อ 11
+         */
+        USE_DELIVERY
     }
+
+    /** สถานะช่วงไรเดอร์ของ order จัดส่ง */
+    private static final List<String> RIDER_STATUSES = List.of("shipping", "delivered");
 
     /**
      * แอดมินเปลี่ยนสถานะ order
@@ -183,6 +192,19 @@ public class OrderService {
      */
     @Transactional
     public UpdateStatusResult updateStatus(Long orderId, String orderStatus, String paymentStatus) {
+        return update(orderId, orderStatus, paymentStatus, false);
+    }
+
+    /**
+     * ระบบจัดส่งเปลี่ยนสถานะ order จัดส่ง (กำลังจัดส่ง / จัดส่งสำเร็จ) — เรียกจาก delivery.DeliveryService เท่านั้น
+     * ผ่านกติกาเดิมทุกข้อ (ยังไม่จ่ายเดินหน้าไม่ได้ ฯลฯ) ต่างแค่ไม่ติดข้อห้าม USE_DELIVERY
+     */
+    @Transactional
+    public UpdateStatusResult updateDeliveryStatus(Long orderId, String orderStatus) {
+        return update(orderId, orderStatus, null, true);
+    }
+
+    private UpdateStatusResult update(Long orderId, String orderStatus, String paymentStatus, boolean viaDelivery) {
         Optional<OrderEntity> opt = orderRepository.findById(orderId);
         if (opt.isEmpty()) return UpdateStatusResult.NOT_FOUND;
         if ("cancelled".equals(orderStatus)) return UpdateStatusResult.USE_CANCEL;
@@ -194,6 +216,9 @@ public class OrderService {
                     && !PaymentStateService.PAID.equals(order.getPaymentStatus());
             if (changesPayment || unpaidFulfilment) return UpdateStatusResult.PAYMENT_REQUIRED;
         }
+        if (!viaDelivery && orderStatus != null && RIDER_STATUSES.contains(orderStatus)
+                && Fulfillment.isHomeDelivery(order.getOrderType(), order.getFulfillment()))
+            return UpdateStatusResult.USE_DELIVERY;
 
         if (orderStatus != null) order.setOrderStatus(orderStatus);
         if (paymentStatus != null) order.setPaymentStatus(paymentStatus);

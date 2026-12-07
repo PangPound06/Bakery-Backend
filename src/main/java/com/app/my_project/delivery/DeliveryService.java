@@ -23,7 +23,7 @@ import java.util.Set;
  * ไรเดอร์ (บัญชีแอดมิน) กด "เริ่มจัดส่ง" → order เป็น shipping + วางเส้นทาง → ส่งตำแหน่งจากมือถือเรื่อย ๆ
  * → กด "ส่งสำเร็จ" → order เป็น delivered · ลูกค้าดูได้เฉพาะช่วง shipping ของ order แบบจัดส่งของตัวเอง
  *
- * เปลี่ยนสถานะผ่าน OrderService.updateStatus เท่านั้น (กติกาเดิม: order ที่ยังไม่จ่ายห้ามไปขั้นจัดส่ง)
+ * เปลี่ยนสถานะผ่าน OrderService.updateDeliveryStatus เท่านั้น (กติกาเดิม: order ที่ยังไม่จ่ายห้ามไปขั้นจัดส่ง)
  * การแจ้งเตือนลูกค้าเกิดเองจากระบบแจ้งเตือน (ข้อ 10)
  */
 @Service
@@ -80,7 +80,7 @@ public class DeliveryService {
         if (!SHIPPING.equals(order.getOrderStatus())) {
             if (!READY.contains(order.getOrderStatus()))
                 return Result.of(Outcome.NOT_READY);
-            if (orderService.updateStatus(orderId, SHIPPING, null) != OrderService.UpdateStatusResult.SUCCESS)
+            if (orderService.updateDeliveryStatus(orderId, SHIPPING) != OrderService.UpdateStatusResult.SUCCESS)
                 return Result.of(Outcome.PAYMENT_REQUIRED);
             order.setOrderStatus(SHIPPING);
         }
@@ -114,7 +114,7 @@ public class DeliveryService {
         OrderEntity order = found.get();
         if (!SHIPPING.equals(order.getOrderStatus()))
             return Result.of(Outcome.NOT_SHIPPING);
-        if (orderService.updateStatus(orderId, DELIVERED, null) != OrderService.UpdateStatusResult.SUCCESS)
+        if (orderService.updateDeliveryStatus(orderId, DELIVERED) != OrderService.UpdateStatusResult.SUCCESS)
             return Result.of(Outcome.PAYMENT_REQUIRED);
         order.setOrderStatus(DELIVERED);
 
@@ -141,8 +141,7 @@ public class DeliveryService {
     }
 
     static boolean isDelivery(OrderEntity o) {
-        return "online".equalsIgnoreCase(o.getOrderType())
-                && Fulfillment.parse(o.getFulfillment()).orElse(Fulfillment.DELIVERY) == Fulfillment.DELIVERY;
+        return Fulfillment.isHomeDelivery(o.getOrderType(), o.getFulfillment());
     }
 
     /**

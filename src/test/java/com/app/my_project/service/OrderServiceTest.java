@@ -298,6 +298,50 @@ class OrderServiceTest {
         }
 
         @Test
+        @DisplayName("ออเดอร์จัดส่ง (จ่ายแล้ว): กำลังจัดส่ง/จัดส่งสำเร็จ ต้องไปที่ระบบจัดส่ง → USE_DELIVERY ไม่บันทึก")
+        void homeDelivery_riderStatusesBlocked() {
+            OrderEntity order = makeOrder(1L, "preparing");
+            order.setOrderType("online");
+            order.setPaymentStatus("paid");
+            order.setFulfillment("delivery");
+            when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+            assertThat(orderService.updateStatus(1L, "shipping", null))
+                    .isEqualTo(OrderService.UpdateStatusResult.USE_DELIVERY);
+            assertThat(orderService.updateStatus(1L, "delivered", null))
+                    .isEqualTo(OrderService.UpdateStatusResult.USE_DELIVERY);
+            verify(orderRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("ออเดอร์จัดส่ง: ระบบจัดส่งเปลี่ยนเป็นกำลังจัดส่งได้")
+        void homeDelivery_viaDeliverySystem_ok() {
+            OrderEntity order = makeOrder(1L, "preparing");
+            order.setOrderType("online");
+            order.setPaymentStatus("paid");
+            when(orderRepository.findById(1L)).thenReturn(Optional.of(order)); // fulfillment ว่าง = จัดส่ง (order เก่า)
+            when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            assertThat(orderService.updateDeliveryStatus(1L, "shipping"))
+                    .isEqualTo(OrderService.UpdateStatusResult.SUCCESS);
+            assertThat(order.getOrderStatus()).isEqualTo("shipping");
+        }
+
+        @Test
+        @DisplayName("มารับที่ร้าน: ไม่มีไรเดอร์ หน้า Manage Orders เปลี่ยนเป็นพร้อมรับ/รับแล้วได้ตามเดิม")
+        void pickup_riderStatusesAllowed() {
+            OrderEntity order = makeOrder(1L, "preparing");
+            order.setOrderType("online");
+            order.setPaymentStatus("paid");
+            order.setFulfillment("pickup");
+            when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+            when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            assertThat(orderService.updateStatus(1L, "shipping", null))
+                    .isEqualTo(OrderService.UpdateStatusResult.SUCCESS);
+        }
+
+        @Test
         @DisplayName("✅ dine-in + paid → sync dine-in payment status")
         void dineInPaid_syncsDineInOrders() {
             OrderEntity order = makeOrder(1L, "completed");
