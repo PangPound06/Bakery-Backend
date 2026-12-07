@@ -1,7 +1,7 @@
 package com.app.my_project.service;
 
 import com.app.my_project.common.Fulfillment;
-import com.app.my_project.delivery.GeoPoint;
+import com.app.my_project.common.GeoPoint;
 import com.app.my_project.entity.StoreBranchEntity;
 import org.springframework.stereotype.Service;
 

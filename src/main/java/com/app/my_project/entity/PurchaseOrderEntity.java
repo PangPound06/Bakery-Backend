@@ -1,8 +1,21 @@
 package com.app.my_project.entity;
 
 import jakarta.persistence.*;
-import java.time.LocalDateTime;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import com.app.my_project.common.Money;
+import com.app.my_project.common.PoPayment;
+import com.app.my_project.common.PoStatus;
+
+/**
+ * ใบสั่งซื้อ (PO) ถึง Supplier — หนึ่งใบมีได้หลายรายการ
+ *
+ * ช่วงชีวิต: pending → confirmed → delivered (รับของ: ตั้งวันที่รับ + วันครบกำหนดชำระ) / rejected
+ * คอลัมน์ item_* เดิมในตารางเลิกใช้แล้ว (ดู db/2026-12-supplier-purchasing.sql)
+ */
 @Entity
 @Table(name = "tb_purchase_orders")
 public class PurchaseOrderEntity {
@@ -14,31 +27,26 @@ public class PurchaseOrderEntity {
     @Column(name = "supplier_id", nullable = false)
     private Long supplierId;
 
+    /** ชื่อ Supplier ณ วันที่สั่ง */
     @Column(name = "supplier_name")
     private String supplierName;
 
     @Column(name = "po_code", unique = true)
     private String poCode;
 
-    @Column(name = "item_name")
-    private String itemName;
+    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true)
+    @JoinColumn(name = "po_id", nullable = false)
+    @OrderBy("id")
+    private List<PurchaseOrderLineEntity> lines = new ArrayList<>();
 
-    @Column(name = "item_qty")
-    private Integer itemQty;
-
-    @Column(name = "item_unit")
-    private String itemUnit;
-
-    @Column(name = "item_price")
-    private Double itemPrice;
-
-    private Double total;
+    /** ผลรวมของทุกบรรทัด */
+    private Double total = 0.0;
 
     @Column(name = "po_status")
-    private String status = "pending";
+    private String status = PoStatus.PENDING.value;
 
     @Column(name = "payment_status")
-    private String paymentStatus = "unpaid";
+    private String paymentStatus = PoPayment.UNPAID.value;
 
     @Column(columnDefinition = "TEXT")
     private String note;
@@ -46,12 +54,28 @@ public class PurchaseOrderEntity {
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
+    @Column(name = "received_at")
+    private LocalDateTime receivedAt;
+
+    /** วันที่รับของ + จำนวนวันเครดิตของ Supplier (Net 15/30/45) */
+    @Column(name = "due_date")
+    private LocalDate dueDate;
+
+    @Column(name = "paid_at")
+    private LocalDateTime paidAt;
+
     @PrePersist
-    public void prePersist() {
-        this.createdAt = LocalDateTime.now();
+    void prePersist() {
+        if (createdAt == null) createdAt = LocalDateTime.now();
     }
 
-    // ===== Getters & Setters =====
+    /** แทนรายการทั้งหมด และคิดยอดรวมใหม่ */
+    public void replaceLines(List<PurchaseOrderLineEntity> newLines) {
+        lines.clear();
+        lines.addAll(newLines);
+        total = Money.baht(newLines.stream().mapToDouble(PurchaseOrderLineEntity::getLineTotal).sum());
+    }
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -64,17 +88,7 @@ public class PurchaseOrderEntity {
     public String getPoCode() { return poCode; }
     public void setPoCode(String poCode) { this.poCode = poCode; }
 
-    public String getItemName() { return itemName; }
-    public void setItemName(String itemName) { this.itemName = itemName; }
-
-    public Integer getItemQty() { return itemQty; }
-    public void setItemQty(Integer itemQty) { this.itemQty = itemQty; }
-
-    public String getItemUnit() { return itemUnit; }
-    public void setItemUnit(String itemUnit) { this.itemUnit = itemUnit; }
-
-    public Double getItemPrice() { return itemPrice; }
-    public void setItemPrice(Double itemPrice) { this.itemPrice = itemPrice; }
+    public List<PurchaseOrderLineEntity> getLines() { return lines; }
 
     public Double getTotal() { return total; }
     public void setTotal(Double total) { this.total = total; }
@@ -90,4 +104,13 @@ public class PurchaseOrderEntity {
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getReceivedAt() { return receivedAt; }
+    public void setReceivedAt(LocalDateTime receivedAt) { this.receivedAt = receivedAt; }
+
+    public LocalDate getDueDate() { return dueDate; }
+    public void setDueDate(LocalDate dueDate) { this.dueDate = dueDate; }
+
+    public LocalDateTime getPaidAt() { return paidAt; }
+    public void setPaidAt(LocalDateTime paidAt) { this.paidAt = paidAt; }
 }

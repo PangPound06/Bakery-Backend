@@ -1,6 +1,6 @@
 package com.app.my_project.entity;
 
-import com.app.my_project.notification.StatusChangeListener;
+import com.app.my_project.service.StatusChangeListener;
 import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.LocalDateTime;

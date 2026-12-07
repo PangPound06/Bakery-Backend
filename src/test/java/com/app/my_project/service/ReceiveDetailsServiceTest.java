@@ -134,7 +134,7 @@ class ReceiveDetailsServiceTest {
         ReceiveDetailsService.Details d = service.resolve(new ReceiveDetailsService.Request(
                 "delivery", "สมชาย", "0812345678", "บ้าน", null, null, null, 13.7563, 100.5018));
 
-        assertThat(d.destination()).isEqualTo(new com.app.my_project.delivery.GeoPoint(13.7563, 100.5018));
+        assertThat(d.destination()).isEqualTo(new com.app.my_project.common.GeoPoint(13.7563, 100.5018));
     }
 
     @Test

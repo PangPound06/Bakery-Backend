@@ -33,6 +33,7 @@ public class SecurityConfig {
             "/api/reservations/admin/**",
             "/api/suppliers/**",
             "/api/purchase-orders/**",
+            "/api/supply-items/**",
             "/api/payment/**",
     };
 
