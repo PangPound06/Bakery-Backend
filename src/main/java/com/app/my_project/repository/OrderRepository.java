@@ -30,6 +30,10 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long>, JpaSp
 
     Optional<OrderEntity> findByOrdCode(String ordCode);
 
+    /** งานจัดส่ง: order ออนไลน์ที่จ่ายแล้วในสถานะที่กำหนด เรียงเก่าก่อน */
+    List<OrderEntity> findByOrderTypeAndPaymentStatusAndOrderStatusInOrderByCreatedAtAsc(
+            String orderType, String paymentStatus, java.util.Collection<String> orderStatuses);
+
     /** order ของ user ตามสถานะการจ่ายเงิน */
     List<OrderEntity> findByEmailAndPaymentStatus(String email, String paymentStatus);
 

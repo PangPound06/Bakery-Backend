@@ -1,6 +1,7 @@
 package com.app.my_project.service;
 
 import com.app.my_project.common.Fulfillment;
+import com.app.my_project.delivery.GeoPoint;
 import com.app.my_project.entity.StoreBranchEntity;
 import org.springframework.stereotype.Service;
 
@@ -11,6 +12,7 @@ import java.time.LocalDateTime;
  *
  *  - จัดส่ง: ต้องมีที่อยู่ / มารับที่ร้าน: ต้องเลือกสาขาที่เปิดอยู่ (ไม่ต้องมีที่อยู่ ไม่มีค่าส่ง)
  *  - เบอร์โทร: ตัวเลข 9–10 หลักขึ้นต้นด้วย 0 (เก็บเป็นตัวเลขล้วน)
+ *  - หมุดปลายทาง (จัดส่ง): ถ้าส่งมาต้องอยู่ในประเทศไทย — ใช้กับระบบติดตามการจัดส่ง
  *  - เวลารับ: ผ่าน ReceiveSlotService
  *
  * ข้อมูลทั้งหมดนี้เป็นข้อมูลเดียวจาก client ที่ checkout รับ — ราคาคิดที่ server เสมอ
@@ -32,7 +34,13 @@ public class ReceiveDetailsService {
 
     /** ค่าดิบจาก request body */
     public record Request(String fulfillment, String name, String phone, String address, String note,
-            String receiveAt, Long branchId) {
+            String receiveAt, Long branchId, Double lat, Double lng) {
+
+        /** ไม่มีหมุดปลายทาง (รับที่ร้าน / หน้าเว็บรุ่นเก่า) */
+        public Request(String fulfillment, String name, String phone, String address, String note,
+                String receiveAt, Long branchId) {
+            this(fulfillment, name, phone, address, note, receiveAt, branchId, null, null);
+        }
     }
 
     /**
@@ -41,9 +49,10 @@ public class ReceiveDetailsService {
      * @param address   จัดส่ง = ที่อยู่ลูกค้า / รับที่ร้าน = "รับที่ร้าน: <สาขา>" (คัดลอกไว้เผื่อสาขาถูกแก้)
      * @param receiveAt null = เร็วที่สุด
      * @param branchId  เฉพาะรับที่ร้าน
+     * @param destination หมุดปลายทาง เฉพาะจัดส่ง (null = ไม่ได้ปัก)
      */
     public record Details(Fulfillment fulfillment, String name, String phone, String address, String note,
-            LocalDateTime receiveAt, Long branchId) {
+            LocalDateTime receiveAt, Long branchId, GeoPoint destination) {
     }
 
     /** @throws InvalidReceiveDetailsException ข้อมูลไม่ครบ/ไม่ถูกต้อง (ข้อความบอกลูกค้าได้เลย) */
@@ -67,6 +76,7 @@ public class ReceiveDetailsService {
 
         String address;
         Long branchId = null;
+        GeoPoint destination = null;
         if (fulfillment == Fulfillment.PICKUP) {
             StoreBranchEntity branch = (req.branchId() == null ? null
                     : branchService.findById(req.branchId()).filter(StoreBranchEntity::isActive).orElse(null));
@@ -80,6 +90,9 @@ public class ReceiveDetailsService {
                 throw new InvalidReceiveDetailsException("กรุณากรอกที่อยู่จัดส่ง");
             if (address.length() > MAX_ADDRESS)
                 throw new InvalidReceiveDetailsException("ที่อยู่ยาวเกินไป");
+            destination = GeoPoint.ofNullable(req.lat(), req.lng());
+            if (destination != null && !destination.insideThailand())
+                throw new InvalidReceiveDetailsException("ตำแหน่งจัดส่งต้องอยู่ในประเทศไทย กรุณาปักหมุดใหม่");
         }
 
         LocalDateTime receiveAt;
@@ -89,7 +102,7 @@ public class ReceiveDetailsService {
             throw new InvalidReceiveDetailsException(e.getMessage());
         }
 
-        return new Details(fulfillment, name, phone, address, note, receiveAt, branchId);
+        return new Details(fulfillment, name, phone, address, note, receiveAt, branchId, destination);
     }
 
     /** ตัดช่องว่างหัวท้าย / ว่าง = null */

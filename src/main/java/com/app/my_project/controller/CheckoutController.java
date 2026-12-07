@@ -170,7 +170,7 @@ public class CheckoutController {
             receive = receiveDetailsService.resolve(new ReceiveDetailsService.Request(
                     str(body.get("fulfillment")), str(body.get("receiverName")), str(body.get("receiverPhone")),
                     str(body.get("receiverAddress")), str(body.get("note")), str(body.get("receiveAt")),
-                    asLong(body.get("branchId"))));
+                    asLong(body.get("branchId")), asDouble(body.get("deliveryLat")), asDouble(body.get("deliveryLng"))));
         } catch (ReceiveDetailsService.InvalidReceiveDetailsException e) {
             return badRequest(e.getMessage());
         }
@@ -244,6 +244,8 @@ public class CheckoutController {
         order.setFulfillment(receive.fulfillment().value());
         order.setReceiveAt(receive.receiveAt());
         order.setPickupBranchId(receive.branchId());
+        order.setDeliveryLat(receive.destination() == null ? null : receive.destination().lat());
+        order.setDeliveryLng(receive.destination() == null ? null : receive.destination().lng());
         return orderRepository.save(order);
     }
 
@@ -463,6 +465,18 @@ public class CheckoutController {
             return n.longValue();
         try {
             return v == null ? null : Long.valueOf(v.toString().trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** ทศนิยมจาก JSON (number หรือ string) / ไม่ใช่ตัวเลขจริง = null */
+    private static Double asDouble(Object v) {
+        if (v == null)
+            return null;
+        try {
+            double d = v instanceof Number n ? n.doubleValue() : Double.parseDouble(v.toString().trim());
+            return Double.isFinite(d) ? d : null;
         } catch (NumberFormatException e) {
             return null;
         }

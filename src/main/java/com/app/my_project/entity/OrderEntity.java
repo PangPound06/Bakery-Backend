@@ -118,6 +118,13 @@ public class OrderEntity {
     @Column(name = "pickup_branch_id")
     private Long pickupBranchId;
 
+    // ═══ ปลายทางจัดส่ง — ลูกค้าปักหมุดตอนสั่งซื้อ (db/2026-12-delivery-tracking.sql) · order เก่า/รับที่ร้าน = null ═══
+    @Column(name = "delivery_lat")
+    private Double deliveryLat;
+
+    @Column(name = "delivery_lng")
+    private Double deliveryLng;
+
     // ===== Getters and Setters =====
     public String getFulfillment() { return fulfillment; }
     public void setFulfillment(String fulfillment) { this.fulfillment = fulfillment; }
@@ -127,6 +134,12 @@ public class OrderEntity {
 
     public Long getPickupBranchId() { return pickupBranchId; }
     public void setPickupBranchId(Long pickupBranchId) { this.pickupBranchId = pickupBranchId; }
+
+    public Double getDeliveryLat() { return deliveryLat; }
+    public void setDeliveryLat(Double deliveryLat) { this.deliveryLat = deliveryLat; }
+
+    public Double getDeliveryLng() { return deliveryLng; }
+    public void setDeliveryLng(Double deliveryLng) { this.deliveryLng = deliveryLng; }
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }

@@ -125,4 +125,30 @@ class ReceiveDetailsServiceTest {
                 .isInstanceOf(ReceiveDetailsService.InvalidReceiveDetailsException.class)
                 .hasMessage("เวลานี้เลือกไม่ได้แล้ว");
     }
+
+    @Test
+    @DisplayName("หมุดปลายทาง (จัดส่ง): เก็บพิกัดไว้ใช้กับระบบติดตาม")
+    void delivery_keepsPin() {
+        when(slotService.resolve(null)).thenReturn(Optional.empty());
+
+        ReceiveDetailsService.Details d = service.resolve(new ReceiveDetailsService.Request(
+                "delivery", "สมชาย", "0812345678", "บ้าน", null, null, null, 13.7563, 100.5018));
+
+        assertThat(d.destination()).isEqualTo(new com.app.my_project.delivery.GeoPoint(13.7563, 100.5018));
+    }
+
+    @Test
+    @DisplayName("หมุดนอกประเทศไทย (เช่น 0,0 หรือสลับ lat/lng) → ปฏิเสธ")
+    void delivery_pinOutsideThailand_rejected() {
+        assertThatThrownBy(() -> service.resolve(new ReceiveDetailsService.Request(
+                "delivery", "สมชาย", "0812345678", "บ้าน", null, null, null, 100.5, 13.7)))
+                .isInstanceOf(ReceiveDetailsService.InvalidReceiveDetailsException.class);
+    }
+
+    @Test
+    @DisplayName("ไม่ปักหมุด (หน้าเว็บรุ่นเก่า) ยังสั่งได้ ปลายทางเป็น null")
+    void delivery_withoutPin_ok() {
+        when(slotService.resolve(null)).thenReturn(Optional.empty());
+        assertThat(service.resolve(delivery("0812345678", "บ้าน")).destination()).isNull();
+    }
 }
