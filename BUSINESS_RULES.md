@@ -156,5 +156,6 @@
 - ยอดโอนถูกปฏิเสธ (failed + cancelled พร้อมกัน) แจ้งครั้งเดียว · คำขอยกเลิกถูกปฏิเสธแจ้งเป็น "ไม่อนุมัติ" ไม่ใช่ "ร้านยืนยันออเดอร์"
 - ลูกค้าเห็น/กดอ่านได้เฉพาะของตัวเอง (email จาก token) — เก็บแค่ชนิด + ขั้นตอน ข้อความสองภาษาอยู่ที่ `my-app/lib/notifications/stages.ts`
 - หน้าเว็บดึงทุก 15 วินาทีขณะแท็บเปิดอยู่ (ไม่มี Web Push — ถ้าจะเพิ่มต้องขออนุมัติ dependency ก่อน)
+- เก็บไม่สะสม: ลบอัตโนมัติวันละครั้ง (03:17 น.) — อ่านแล้วเกิน 7 วัน และทุกรายการเกิน 30 วัน (`notification/NotificationCleaner`)
 
-**test:** `NotificationRulesTest`, `StatusChangeListenerTest`, `NotificationServiceTest`, `NotificationControllerTest`
+**test:** `NotificationRulesTest`, `StatusChangeListenerTest`, `NotificationServiceTest`, `NotificationControllerTest`, `NotificationCleanerTest`
