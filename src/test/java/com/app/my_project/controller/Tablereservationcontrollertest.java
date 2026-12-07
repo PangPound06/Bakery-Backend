@@ -26,6 +26,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -330,5 +331,27 @@ class TableReservationControllerTest {
         Map<String, Object> body = castBody(response);
         assertThat(body).isNotNull();
         assertThat((String) body.get("message")).contains(text);
+    }
+
+    @Test
+    @DisplayName("แอดมินลบการจองที่จบแล้ว: ลบเฉพาะ completed + cancelled")
+    void deleteFinished_adminOnlyFinishedStatuses() {
+        mockAdmin("admin@empbakery.com");
+        when(reservationRepository.deleteByStatuses(List.of("completed", "cancelled"))).thenReturn(3);
+
+        ResponseEntity<?> res = controller.deleteFinishedReservations();
+
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(((Map<?, ?>) res.getBody()).get("deleted")).isEqualTo(3);
+        verify(reservationRepository).deleteByStatuses(List.of("completed", "cancelled"));
+    }
+
+    @Test
+    @DisplayName("ลูกค้าลบการจองที่จบแล้วทั้งหมดไม่ได้")
+    void deleteFinished_customerForbidden() {
+        mockUser("me@example.com");
+
+        assertThat(controller.deleteFinishedReservations().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(reservationRepository, never()).deleteByStatuses(anyList());
     }
 }

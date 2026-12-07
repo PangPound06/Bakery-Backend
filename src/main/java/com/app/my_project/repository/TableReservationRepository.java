@@ -2,15 +2,24 @@ package com.app.my_project.repository;
 
 import com.app.my_project.entity.TableReservationEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 public interface TableReservationRepository extends JpaRepository<TableReservationEntity, Long> {
+
+    /** ลบการจองตามสถานะ (ใช้ลบที่จบแล้ว: completed / cancelled) — คืนจำนวนที่ลบ */
+    @Transactional
+    @Modifying
+    @Query("delete from TableReservationEntity r where r.status in :statuses")
+    int deleteByStatuses(@Param("statuses") Collection<String> statuses);
 
     // ดึงการจองทั้งหมดของ user
     List<TableReservationEntity> findByEmailOrderByReservationDateDescReservationTimeDesc(String email);

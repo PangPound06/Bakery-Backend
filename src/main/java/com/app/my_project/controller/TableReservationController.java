@@ -356,6 +356,20 @@ public class TableReservationController {
         }
     }
 
+    /** สถานะที่จบแล้ว — ไม่ต้องเก็บไว้ ลบทิ้งได้ทั้งหมดในครั้งเดียว */
+    static final List<String> FINISHED_STATUSES = List.of("completed", "cancelled");
+
+    // 9. ADMIN — ลบการจองที่จบแล้วทั้งหมด (เสร็จสิ้น + ยกเลิก) ไม่ให้ข้อมูลค้างในฐานข้อมูล
+    //    การจองที่ยังรอยืนยัน/ยืนยันแล้วไม่ถูกแตะ
+    @DeleteMapping("/admin/finished")
+    public ResponseEntity<?> deleteFinishedReservations() {
+        if (!isAdmin())
+            return ApiResponse.forbidden();
+        int deleted = reservationRepository.deleteByStatuses(FINISHED_STATUSES);
+        log.info("Admin ลบการจองที่จบแล้ว {} รายการ", deleted);
+        return ApiResponse.ok(Map.of("deleted", deleted));
+    }
+
     // 8. ADMIN — ลบการจอง (hard delete)
     @DeleteMapping("/admin/{id}")
     public ResponseEntity<?> deleteReservation(@PathVariable Long id) {

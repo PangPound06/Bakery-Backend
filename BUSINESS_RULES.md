@@ -166,11 +166,13 @@
 
 - ใช้ได้เฉพาะ order ออนไลน์แบบ **จัดส่ง** ที่จ่ายแล้ว — ติดตามบนแผนที่ได้ช่วงสถานะ `shipping` (มารับที่ร้านไม่มีการติดตาม)
 - ลูกค้าปักหมุดปลายทางตอนสั่งซื้อ (หน้าเว็บบังคับปัก · server รับเฉพาะพิกัดในประเทศไทย · order เก่าไม่มีหมุดยังส่งได้)
-- ไรเดอร์ = บัญชีแอดมิน (หน้า `/rider` เต็มจอบนมือถือ · ลิงก์ "Delivery (Rider)" ในเมนูหลังร้าน): "เริ่มจัดส่ง" → `shipping` · ส่ง GPS เป็นระยะ · "ส่งสำเร็จ" → `delivered`
+- ไรเดอร์ = บัญชีแอดมิน (หน้าหลังร้าน `/admin/delivery` "Delivery (Rider)" เปิดบนมือถือ): "เริ่มจัดส่ง" → `shipping` · ส่ง GPS เป็นระยะ · "ส่งสำเร็จ" → `delivered`
   เปลี่ยนสถานะผ่าน `OrderService.updateStatus` เท่านั้น (order ที่ยังไม่จ่ายไปขั้นจัดส่งไม่ได้) — ห้ามแตะตรรกะการจ่ายเงิน (ข้อ 3)
 - ออกส่งจากสาขาที่ใกล้หมุดลูกค้าที่สุด (สาขาต้องตั้งพิกัดไว้)
 - เส้นทาง: **A\* ของเราเอง** บนถนนจาก OpenStreetMap (Overpass) เป็นหลัก ถ้าระยะตรงไม่เกิน 15 กม. → สำรองด้วย OpenRouteService (`api.heigit.org` · ตั้ง `ORS_API_KEY` จาก account.heigit.org) → สำรองสุดท้ายเส้นตรง ระบบต้องใช้ได้แม้บริการภายนอกล่ม
   เก็บผล A\* (ระยะ, จำนวน node ที่เปิด) และ ORS (ระยะ, เวลา) ไว้เทียบกัน
 - ลูกค้าเห็นการจัดส่งได้เฉพาะ order ของตัวเอง (ของคนอื่นตอบ 404 เหมือนไม่มี) · endpoint ของไรเดอร์อยู่ใต้ `/api/admin/**`
+- เก็บไม่สะสม: ลบข้อมูลติดตาม (เส้นทาง + ตำแหน่งไรเดอร์) วันละครั้ง 03:27 น. — ส่งสำเร็จเกิน 7 วัน และเริ่มส่งแต่ค้างไม่ปิดงานเกิน 30 วัน (`delivery/DeliveryTrackingCleaner`) · ตัว order ไม่ถูกลบ
+- การจองโต๊ะที่จบแล้ว (เสร็จสิ้น/ยกเลิก) แอดมินลบทั้งหมดได้ในครั้งเดียว (`DELETE /api/reservations/admin/finished`) — ที่รอยืนยัน/ยืนยันแล้วไม่ถูกแตะ
 
-**test:** `AStarRouterTest`, `RoutePlannerTest`, `RouteProgressTest`, `RouteSourcesParseTest`, `DeliveryServiceTest`, `DeliveryControllerTest`, `ReceiveDetailsServiceTest` (หมุดปลายทาง)
+**test:** `AStarRouterTest`, `RoutePlannerTest`, `RouteProgressTest`, `RouteSourcesParseTest`, `DeliveryServiceTest`, `DeliveryControllerTest`, `DeliveryTrackingCleanerTest`, `ReceiveDetailsServiceTest` (หมุดปลายทาง), `TableReservationControllerTest` (ลบการจองที่จบแล้ว)
