@@ -30,6 +30,20 @@ public interface AdminRepository
            "GROUP BY LOWER(COALESCE(a.role, 'admin'))")
     List<Object[]> countGroupedByRole();
 
+    /** จำนวนตามบทบาทเฉพาะสาขาหนึ่ง */
+    @Query("SELECT LOWER(COALESCE(a.role, 'admin')), COUNT(a) FROM AdminEntity a WHERE a.branchId = :branchId " +
+           "GROUP BY LOWER(COALESCE(a.role, 'admin'))")
+    List<Object[]> countGroupedByRoleInBranch(@Param("branchId") Long branchId);
+
+    /** จำนวนตามบทบาทของคนที่ยังไม่ระบุสาขา */
+    @Query("SELECT LOWER(COALESCE(a.role, 'admin')), COUNT(a) FROM AdminEntity a WHERE a.branchId IS NULL " +
+           "GROUP BY LOWER(COALESCE(a.role, 'admin'))")
+    List<Object[]> countGroupedByRoleWithoutBranch();
+
+    /** จำนวนพนักงานต่อสาขา (branchId null = ยังไม่ระบุสาขา) */
+    @Query("SELECT a.branchId, COUNT(a) FROM AdminEntity a GROUP BY a.branchId")
+    List<Object[]> countGroupedByBranch();
+
     // หมายเหตุ: การกรอง role/search + แบ่งหน้า ย้ายไปใช้ JpaSpecificationExecutor.findAll(spec, pageable)
     //          เพื่อเลี่ยงปัญหา ":param IS NULL" กับ null parameter บน PostgreSQL
 }

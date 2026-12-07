@@ -1,8 +1,10 @@
 package com.app.my_project.controller;
 
 import com.app.my_project.common.ApiResponse;
+import com.app.my_project.common.AuthGuard;
 import com.app.my_project.entity.AdminEntity;
 import com.app.my_project.repository.AdminRepository;
+import com.app.my_project.service.StaffService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Admin profile management
@@ -21,6 +24,7 @@ import java.util.Optional;
  *  - ใช้ ApiResponse
  *  - Constructor injection
  *  - SLF4J logger
+ *  - ดู/แก้ได้เฉพาะโปรไฟล์ของตัวเอง หรือ Owner (BUSINESS_RULES.md ข้อ 13)
  */
 @RestController
 @RequestMapping("/api/admin/profile/{email}")
@@ -30,14 +34,31 @@ public class AdminProfileController {
 
     private final AdminRepository adminRepository;
     private final BCryptPasswordEncoder passwordEncoder;
+    private final AuthGuard authGuard;
+    private final StaffService staffService;
 
-    public AdminProfileController(AdminRepository adminRepository, BCryptPasswordEncoder passwordEncoder) {
+    public AdminProfileController(AdminRepository adminRepository, BCryptPasswordEncoder passwordEncoder,
+                                  AuthGuard authGuard, StaffService staffService) {
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
+        this.authGuard = authGuard;
+        this.staffService = staffService;
+    }
+
+    /** เจ้าของบัญชี (email ตรงกับคนที่ล็อกอิน) หรือ Owner เท่านั้น */
+    private ResponseEntity<Map<String, Object>> asSelfOrOwner(
+            String auth, String email, Supplier<ResponseEntity<Map<String, Object>>> handler) {
+        return authGuard.withAdmin(auth, actorId ->
+                staffService.canManageProfile(actorId, email) ? handler.get() : ApiResponse.forbidden());
     }
 
     @GetMapping
-    public ResponseEntity<Map<String, Object>> getAdminProfile(@PathVariable String email) {
+    public ResponseEntity<Map<String, Object>> getAdminProfile(
+            @RequestHeader(value = "Authorization", required = false) String auth, @PathVariable String email) {
+        return asSelfOrOwner(auth, email, () -> profileOf(email));
+    }
+
+    private ResponseEntity<Map<String, Object>> profileOf(String email) {
         Optional<AdminEntity> adminOpt = adminRepository.findByEmailIgnoreCase(email);
         if (adminOpt.isEmpty()) return ApiResponse.badRequest("ไม่พบข้อมูล Admin");
 
@@ -56,8 +77,13 @@ public class AdminProfileController {
 
     @PutMapping
     public ResponseEntity<Map<String, Object>> updateAdminProfile(
+            @RequestHeader(value = "Authorization", required = false) String auth,
             @PathVariable String email,
             @RequestBody Map<String, String> request) {
+        return asSelfOrOwner(auth, email, () -> updateProfile(email, request));
+    }
+
+    private ResponseEntity<Map<String, Object>> updateProfile(String email, Map<String, String> request) {
         Optional<AdminEntity> adminOpt = adminRepository.findByEmailIgnoreCase(email);
         if (adminOpt.isEmpty()) return ApiResponse.badRequest("ไม่พบข้อมูล Admin");
 
@@ -75,10 +101,16 @@ public class AdminProfileController {
         }
     }
 
+    /** ต้องกรอกรหัสผ่านเดิมให้ถูก — ในทางปฏิบัติจึงเปลี่ยนได้เฉพาะเจ้าของบัญชี */
     @PutMapping("/password")
     public ResponseEntity<Map<String, Object>> changePassword(
+            @RequestHeader(value = "Authorization", required = false) String auth,
             @PathVariable String email,
             @RequestBody Map<String, String> request) {
+        return asSelfOrOwner(auth, email, () -> updatePassword(email, request));
+    }
+
+    private ResponseEntity<Map<String, Object>> updatePassword(String email, Map<String, String> request) {
         Optional<AdminEntity> adminOpt = adminRepository.findByEmailIgnoreCase(email);
         if (adminOpt.isEmpty()) return ApiResponse.badRequest("ไม่พบข้อมูล Admin");
 

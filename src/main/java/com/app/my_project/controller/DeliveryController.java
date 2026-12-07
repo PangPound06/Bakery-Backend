@@ -27,6 +27,7 @@ import java.util.function.Supplier;
  *          POST /api/admin/delivery/{orderId}/complete
  */
 @RestController
+@RequestMapping("/api")
 public class DeliveryController {
 
     private final DeliveryService delivery;
@@ -37,7 +38,7 @@ public class DeliveryController {
         this.currentUser = currentUser;
     }
 
-    @GetMapping("/api/delivery/track/{ordCode}")
+    @GetMapping("/delivery/track/{ordCode}")
     public ResponseEntity<Map<String, Object>> track(
             @RequestHeader(value = "Authorization", required = false) String auth,
             @PathVariable String ordCode) {
@@ -49,7 +50,7 @@ public class DeliveryController {
                 .orElseGet(() -> ApiResponse.notFound("ไม่พบการจัดส่งของคำสั่งซื้อนี้"));
     }
 
-    @GetMapping("/api/admin/delivery/jobs")
+    @GetMapping("/admin/delivery/jobs")
     public ResponseEntity<Map<String, Object>> jobs(@RequestHeader(value = "Authorization", required = false) String auth) {
         return asAdmin(auth, () -> {
             List<Map<String, Object>> items = delivery.jobs().stream().map(DeliveryController::toJson).toList();
@@ -57,13 +58,13 @@ public class DeliveryController {
         });
     }
 
-    @PostMapping("/api/admin/delivery/{orderId}/start")
+    @PostMapping("/admin/delivery/{orderId}/start")
     public ResponseEntity<Map<String, Object>> start(
             @RequestHeader(value = "Authorization", required = false) String auth, @PathVariable Long orderId) {
         return asAdmin(auth, () -> respond(delivery.start(orderId)));
     }
 
-    @PostMapping("/api/admin/delivery/{orderId}/location")
+    @PostMapping("/admin/delivery/{orderId}/location")
     public ResponseEntity<Map<String, Object>> location(
             @RequestHeader(value = "Authorization", required = false) String auth,
             @PathVariable Long orderId, @RequestBody Map<String, Object> body) {
@@ -71,7 +72,7 @@ public class DeliveryController {
                 GeoPoint.ofNullable(number(body.get("lat")), number(body.get("lng"))))));
     }
 
-    @PostMapping("/api/admin/delivery/{orderId}/complete")
+    @PostMapping("/admin/delivery/{orderId}/complete")
     public ResponseEntity<Map<String, Object>> complete(
             @RequestHeader(value = "Authorization", required = false) String auth, @PathVariable Long orderId) {
         return asAdmin(auth, () -> respond(delivery.complete(orderId)));

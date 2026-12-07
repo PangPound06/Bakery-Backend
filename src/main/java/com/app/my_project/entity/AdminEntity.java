@@ -31,6 +31,10 @@ public class AdminEntity {
     @Column(length = 20)
     private String status = "active";
 
+    /** สาขาที่ประจำ (tb_store_branch.id) — null = ยังไม่ระบุสาขา */
+    @Column(name = "branch_id")
+    private Long branchId;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -61,6 +65,9 @@ public class AdminEntity {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public Long getBranchId() { return branchId; }
+    public void setBranchId(Long branchId) { this.branchId = branchId; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

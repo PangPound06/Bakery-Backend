@@ -200,3 +200,18 @@
 - API ทั้งหมดเป็นแอดมินเท่านั้น (`/api/suppliers/**`, `/api/purchase-orders/**`, `/api/supply-items/**` ใน SecurityConfig)
 
 **test:** `PurchaseOrderServiceTest`, `PurchaseReportTest`, `PurchaseOrderCsvTest`, `PaymentTermsTest`, `SupplyItemServiceTest`, `PurchaseOrderControllerTest`, `SupplierServiceTest`
+
+---
+
+## 13. พนักงาน (User Management)
+
+- **Owner มีได้คนเดียว** — เพิ่มบัญชีใหม่เป็น Owner หรือเปลี่ยนคนอื่นเป็น Owner ไม่ได้ (409) · ฐานข้อมูลมี unique index กันซ้ำอีกชั้น
+- **Owner จัดการได้ทุกคน**: เพิ่มพนักงาน · เปลี่ยนตำแหน่ง/สาขา · เปิด/ปิดใช้ · ลบ
+- **ตำแหน่งอื่นจัดการได้แค่บัญชีตัวเอง**: แก้ชื่อ · เปลี่ยนรหัสผ่าน · ลบบัญชีตัวเอง (ออกจากระบบทันที) — ของคนอื่นทำไม่ได้ (403) รวมถึงโปรไฟล์ `/api/admin/profile/{email}`
+- **บัญชี Owner ลบหรือปิดใช้ไม่ได้** — Owner จะลบบัญชีตัวเองต้องเปลี่ยนเป็นตำแหน่งอื่นก่อน (สละตำแหน่งแล้วตั้งกลับผ่านระบบไม่ได้)
+- รหัสผ่านเปลี่ยนได้เฉพาะเจ้าของบัญชี (Owner ก็ตั้งให้คนอื่นไม่ได้) · บัญชีที่ถูกปิดใช้ทำอะไรไม่ได้แม้ token ยังไม่หมดอายุ
+- ตำแหน่ง (`common/StaffRole`): ระบบ = Owner, Admin · ฝ่ายหน้าร้าน = Manager, Waiter, Bartender, Cashier, **Rider** (ส่งของถึงลูกค้า ใช้หน้า Delivery) · ฝ่ายหลังร้าน = Chef, Commis Chef, Steward — ตำแหน่งอื่นนอกจากนี้บันทึกไม่ได้
+- พนักงานแต่ละคนประจำได้ 1 สาขา (`tb_admin.branch_id`, ว่าง = ยังไม่ระบุ) · ลบสาขาแล้วพนักงานกลับเป็น "ยังไม่ระบุ" · หน้า User Management ดูพนักงานแยกตามสาขาได้ (การ์ดสาขา / กดชื่อสาขาในตาราง)
+- กติกาสิทธิ์อยู่ที่ `service/StaffService` ที่เดียว หน้าเว็บ (`components/admin/staff/permissions.ts`) แค่ซ่อน/ปิดปุ่มให้ตรงกัน
+
+**test:** `StaffServiceTest`, `StaffControllerTest`, `AdminProfileControllerTest`, `AdminAuthControllerTest`

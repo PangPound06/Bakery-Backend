@@ -1,7 +1,9 @@
 package com.app.my_project.controller;
 
+import com.app.my_project.common.AuthGuard;
 import com.app.my_project.entity.AdminEntity;
 import com.app.my_project.repository.AdminRepository;
+import com.app.my_project.service.StaffService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -20,7 +22,9 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /**
@@ -31,12 +35,18 @@ import static org.mockito.Mockito.*;
  *  - new password ต้อง ≥ 6 ตัวอักษร
  *  - new password ต้องถูก hash ก่อนบันทึก
  *  - profile update partial (เปลี่ยนเฉพาะ field ที่ส่งมา)
+ *  - ดู/แก้ได้เฉพาะโปรไฟล์ตัวเอง หรือ Owner
  */
 @ExtendWith(MockitoExtension.class)
 class AdminProfileControllerTest {
 
     @Mock private AdminRepository adminRepository;
     @Mock private BCryptPasswordEncoder passwordEncoder;
+    @Mock private AuthGuard authGuard;
+    @Mock private StaffService staffService;
+
+    private static final String AUTH = "Bearer token";
+    private static final long ACTOR_ID = 1L;
 
     @InjectMocks
     private AdminProfileController controller;
@@ -53,6 +63,24 @@ class AdminProfileControllerTest {
         sampleAdmin.setAddress("123 Bangkok");
         sampleAdmin.setRole("admin");
         sampleAdmin.setPassword("$2a$10$existing-hashed");
+
+        // ผู้ล็อกอินเป็นแอดมิน id 1 · ค่าเริ่มต้น: เป็นเจ้าของโปรไฟล์ที่ขอ
+        lenient().when(authGuard.withAdmin(eq(AUTH), any())).thenAnswer(inv -> {
+            java.util.function.Function<Long, ?> fn = inv.getArgument(1);
+            return fn.apply(ACTOR_ID);
+        });
+        lenient().when(staffService.canManageProfile(eq(ACTOR_ID), anyString())).thenReturn(true);
+    }
+
+    @Test
+    @DisplayName("✅ ดู/แก้โปรไฟล์ของคนอื่น (ไม่ใช่ Owner) → 403 ไม่แตะข้อมูล")
+    void otherProfile_forbidden() {
+        when(staffService.canManageProfile(ACTOR_ID, "other@empbakery.com")).thenReturn(false);
+
+        assertThat(controller.getAdminProfile(AUTH, "other@empbakery.com").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(controller.updateAdminProfile(AUTH, "other@empbakery.com", new HashMap<>()).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        verify(adminRepository, never()).findByEmailIgnoreCase(anyString());
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -66,7 +94,7 @@ class AdminProfileControllerTest {
             when(adminRepository.findByEmailIgnoreCase("admin@empbakery.com"))
                     .thenReturn(Optional.of(sampleAdmin));
 
-            ResponseEntity<?> response = controller.getAdminProfile("admin@empbakery.com");
+            ResponseEntity<?> response = controller.getAdminProfile(AUTH, "admin@empbakery.com");
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             @SuppressWarnings("unchecked")
@@ -83,7 +111,7 @@ class AdminProfileControllerTest {
         void getProfile_notFound_returns400() {
             when(adminRepository.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
 
-            ResponseEntity<?> response = controller.getAdminProfile("nobody@empbakery.com");
+            ResponseEntity<?> response = controller.getAdminProfile(AUTH, "nobody@empbakery.com");
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }
@@ -102,8 +130,7 @@ class AdminProfileControllerTest {
 
             Map<String, String> req = Map.of("fullname", "New Name");
 
-            ResponseEntity<?> response = controller.updateAdminProfile(
-                    "admin@empbakery.com", req);
+            ResponseEntity<?> response = controller.updateAdminProfile(AUTH, "admin@empbakery.com", req);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 
@@ -127,7 +154,7 @@ class AdminProfileControllerTest {
             req.put("phone", "0999999999");
             req.put("address", "New Address");
 
-            controller.updateAdminProfile("admin@empbakery.com", req);
+            controller.updateAdminProfile(AUTH, "admin@empbakery.com", req);
 
             ArgumentCaptor<AdminEntity> captor = ArgumentCaptor.forClass(AdminEntity.class);
             verify(adminRepository).save(captor.capture());
@@ -142,8 +169,7 @@ class AdminProfileControllerTest {
         void updateProfile_notFound_returns400() {
             when(adminRepository.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
 
-            ResponseEntity<?> response = controller.updateAdminProfile(
-                    "nobody@empbakery.com", Map.of("fullname", "X"));
+            ResponseEntity<?> response = controller.updateAdminProfile(AUTH, "nobody@empbakery.com", Map.of("fullname", "X"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             verify(adminRepository, never()).save(any());
@@ -171,8 +197,7 @@ class AdminProfileControllerTest {
                     .thenReturn(true);
             when(passwordEncoder.encode("new-secure-pw")).thenReturn("$2a$10$new-hashed");
 
-            ResponseEntity<?> response = controller.changePassword(
-                    "admin@empbakery.com",
+            ResponseEntity<?> response = controller.changePassword(AUTH, "admin@empbakery.com",
                     passwordRequest("current-pw", "new-secure-pw"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -191,8 +216,7 @@ class AdminProfileControllerTest {
                     .thenReturn(Optional.of(sampleAdmin));
             when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
 
-            ResponseEntity<?> response = controller.changePassword(
-                    "admin@empbakery.com",
+            ResponseEntity<?> response = controller.changePassword(AUTH, "admin@empbakery.com",
                     passwordRequest("wrong-pw", "new-secure-pw"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -208,8 +232,7 @@ class AdminProfileControllerTest {
                     .thenReturn(Optional.of(sampleAdmin));
             when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
 
-            ResponseEntity<?> response = controller.changePassword(
-                    "admin@empbakery.com",
+            ResponseEntity<?> response = controller.changePassword(AUTH, "admin@empbakery.com",
                     passwordRequest("current-pw", "12345")); // 5 ตัว
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -223,8 +246,7 @@ class AdminProfileControllerTest {
             when(adminRepository.findByEmailIgnoreCase(anyString()))
                     .thenReturn(Optional.of(sampleAdmin));
 
-            ResponseEntity<?> response = controller.changePassword(
-                    "admin@empbakery.com",
+            ResponseEntity<?> response = controller.changePassword(AUTH, "admin@empbakery.com",
                     passwordRequest("", "new-secure-pw"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -238,8 +260,7 @@ class AdminProfileControllerTest {
                     .thenReturn(Optional.of(sampleAdmin));
             when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
 
-            ResponseEntity<?> response = controller.changePassword(
-                    "admin@empbakery.com",
+            ResponseEntity<?> response = controller.changePassword(AUTH, "admin@empbakery.com",
                     passwordRequest("current-pw", null));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -251,8 +272,7 @@ class AdminProfileControllerTest {
         void changePassword_adminNotFound_rejects() {
             when(adminRepository.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
 
-            ResponseEntity<?> response = controller.changePassword(
-                    "nobody@empbakery.com",
+            ResponseEntity<?> response = controller.changePassword(AUTH, "nobody@empbakery.com",
                     passwordRequest("any", "new-secure"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
