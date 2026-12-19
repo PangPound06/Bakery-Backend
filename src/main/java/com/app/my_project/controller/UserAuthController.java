@@ -18,7 +18,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import com.app.my_project.common.PasswordHashing;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.JsonNode;
@@ -60,7 +61,7 @@ public class UserAuthController {
 
     private final UserRepository userRepository;
     private final AdminRepository adminRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
     private final UserProfileRepository userProfileRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
@@ -81,7 +82,7 @@ public class UserAuthController {
 
     public UserAuthController(UserRepository userRepository,
             AdminRepository adminRepository,
-            BCryptPasswordEncoder passwordEncoder,
+            PasswordEncoder passwordEncoder,
             UserProfileRepository userProfileRepository,
             OrderRepository orderRepository,
             OrderItemRepository orderItemRepository,
@@ -156,6 +157,10 @@ public class UserAuthController {
         if (adminOpt.isPresent() && passwordEncoder.matches(password, adminOpt.get().getPassword())) {
             AdminEntity admin = adminOpt.get();
             loginRateLimiter.reset(clientKey);
+            PasswordHashing.upgradeIfNeeded(passwordEncoder, password, admin.getPassword(), hash -> {
+                admin.setPassword(hash);
+                adminRepository.save(admin);
+            });
             // ✅ ใส่ role="ADMIN" (เดิม bug: ใส่เป็น USER ทำให้ admin จัดการอะไรไม่ได้)
             String token = jwtService.generateToken(admin.getId(), JwtService.ROLE_ADMIN);
 
@@ -179,6 +184,10 @@ public class UserAuthController {
 
             if (user.getPassword() != null && passwordEncoder.matches(password, user.getPassword())) {
                 loginRateLimiter.reset(clientKey);
+                PasswordHashing.upgradeIfNeeded(passwordEncoder, password, user.getPassword(), hash -> {
+                    user.setPassword(hash);
+                    userRepository.save(user);
+                });
                 String token = jwtService.generateToken(user.getId(), JwtService.ROLE_USER);
 
                 Map<String, Object> data = new HashMap<>();

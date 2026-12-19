@@ -11,7 +11,8 @@ import com.app.my_project.entity.AdminEntity;
 import com.app.my_project.repository.AdminRepository;
 import com.app.my_project.service.JwtService;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import com.app.my_project.common.PasswordHashing;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -34,12 +35,12 @@ import java.util.Optional;
 public class AdminAuthController {
 
     private final AdminRepository adminRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final LoginRateLimiter loginRateLimiter;
 
     public AdminAuthController(AdminRepository adminRepository,
-            BCryptPasswordEncoder passwordEncoder,
+            PasswordEncoder passwordEncoder,
             JwtService jwtService,
             LoginRateLimiter loginRateLimiter) {
         this.adminRepository = adminRepository;
@@ -104,6 +105,10 @@ public class AdminAuthController {
         }
 
         loginRateLimiter.reset(clientKey);
+        PasswordHashing.upgradeIfNeeded(passwordEncoder, password, admin.getPassword(), hash -> {
+            admin.setPassword(hash);
+            adminRepository.save(admin);
+        });
         // ✅ สร้าง token พร้อม role="ADMIN"
         String token = jwtService.generateToken(admin.getId(), JwtService.ROLE_ADMIN);
 

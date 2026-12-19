@@ -8,7 +8,7 @@ import com.app.my_project.service.StaffService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -33,11 +33,11 @@ public class AdminProfileController {
     private static final Logger log = LoggerFactory.getLogger(AdminProfileController.class);
 
     private final AdminRepository adminRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
     private final AuthGuard authGuard;
     private final StaffService staffService;
 
-    public AdminProfileController(AdminRepository adminRepository, BCryptPasswordEncoder passwordEncoder,
+    public AdminProfileController(AdminRepository adminRepository, PasswordEncoder passwordEncoder,
                                   AuthGuard authGuard, StaffService staffService) {
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;

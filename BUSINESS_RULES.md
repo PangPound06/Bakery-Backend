@@ -215,3 +215,16 @@
 - กติกาสิทธิ์อยู่ที่ `service/StaffService` ที่เดียว หน้าเว็บ (`components/admin/staff/permissions.ts`) แค่ซ่อน/ปิดปุ่มให้ตรงกัน
 
 **test:** `StaffServiceTest`, `StaffControllerTest`, `AdminProfileControllerTest`, `AdminAuthControllerTest`
+
+---
+
+## 14. การเก็บรหัสผ่าน
+
+- เก็บรหัสผ่านเป็น hash **Argon2id** ตามค่าขั้นต่ำของ OWASP (หน่วยความจำ 19 MiB · ทำซ้ำ 2 รอบ · ขนาน 1) — ตั้งค่าที่ `common/PasswordHashing` ที่เดียว ทุกจุดใช้ bean `PasswordEncoder` (ห้ามสร้าง encoder เองในโค้ดอื่น)
+- hash ใหม่ขึ้นต้น `{argon2}` · hash เดิมที่ไม่มีคำนำหน้าคือ bcrypt — **ยังเข้าสู่ระบบได้** และถูกแปลงเป็น Argon2id ตอนเข้าสู่ระบบสำเร็จ (ลูกค้า + พนักงาน) · แปลงไม่สำเร็จต้องไม่ทำให้การเข้าสู่ระบบล้ม
+- **ห้ามถอด bcrypt ออกจาก encoder และห้าม rollback backend ไปเวอร์ชันก่อนใช้ Argon2id** — บัญชีที่แปลงแล้วจะเข้าสู่ระบบไม่ได้
+- คำนวณ hash พร้อมกันได้ไม่เกิน 2 งาน (คุมหน่วยความจำบน Render free plan: 0.1 CPU / 512 MB) · log เวลาที่ใช้ทุกครั้ง เกิน 1.5 วินาทีเป็น warn
+- ต้องใช้ library Bouncy Castle (`bcprov-jdk18on`) · คอลัมน์ `password` ของ `tb_admin` / `tb_userregister` เป็น varchar(255) (hash ยาวราว 105 ตัว)
+- ปรับค่าให้แรงขึ้นได้เมื่ออัปเกรด plan — hash เก่าที่ค่าต่ำกว่ายังใช้ได้ ไม่ต้องให้ผู้ใช้รีเซ็ตรหัส
+
+**test:** `PasswordHashingTest`, `UserAuthControllerTest` (แปลง hash ตอนเข้าสู่ระบบ)

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
 
@@ -33,7 +33,7 @@ class StaffServiceTest {
     @Mock private AdminRepository admins;
     @Mock private UserRepository users;
     @Mock private StoreBranchRepository branches;
-    @Mock private BCryptPasswordEncoder passwordEncoder;
+    @Mock private PasswordEncoder passwordEncoder;
 
     private StaffService service;
     private AdminEntity owner;

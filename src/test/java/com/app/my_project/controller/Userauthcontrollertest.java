@@ -15,7 +15,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import javax.sql.DataSource;
 import java.util.HashMap;
@@ -42,7 +42,7 @@ class UserAuthControllerTest {
 
     @Mock private UserRepository userRepository;
     @Mock private AdminRepository adminRepository;
-    @Mock private BCryptPasswordEncoder passwordEncoder;
+    @Mock private PasswordEncoder passwordEncoder;
     @Mock private UserProfileRepository userProfileRepository;
     @Mock private OrderRepository orderRepository;
     @Mock private OrderItemRepository orderItemRepository;
@@ -181,6 +181,48 @@ class UserAuthControllerTest {
             Map<String, Object> body = castBody(response);
             assertThat(body).containsEntry("userType", "user");
             assertThat(body).containsEntry("token", "user-token-xxx");
+        }
+
+        @Test
+        @DisplayName("เข้าสู่ระบบสำเร็จด้วย hash แบบเก่า (bcrypt) → hash ใหม่เป็น Argon2id แล้วบันทึก")
+        void login_legacyHash_upgradedOnSuccess() {
+            UserEntity user = new UserEntity();
+            user.setId(10L);
+            user.setEmail("user@example.com");
+            user.setPassword("$2a$10$hashed");
+            user.setAuthProvider("local");
+
+            when(adminRepository.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
+            when(userRepository.findByEmailIgnoreCase("user@example.com")).thenReturn(Optional.of(user));
+            when(passwordEncoder.matches("pw123", "$2a$10$hashed")).thenReturn(true);
+            when(passwordEncoder.upgradeEncoding("$2a$10$hashed")).thenReturn(true);
+            when(passwordEncoder.encode("pw123")).thenReturn("{argon2}$argon2id$new");
+            when(jwtService.generateToken(10L, JwtService.ROLE_USER)).thenReturn("user-token-xxx");
+
+            ResponseEntity<?> response = controller.login(loginRequest("user@example.com", "pw123"));
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(user.getPassword()).isEqualTo("{argon2}$argon2id$new");
+            verify(userRepository).save(user);
+        }
+
+        @Test
+        @DisplayName("hash เป็น Argon2id อยู่แล้ว → ไม่บันทึกซ้ำ")
+        void login_currentHash_notResaved() {
+            UserEntity user = new UserEntity();
+            user.setId(10L);
+            user.setEmail("user@example.com");
+            user.setPassword("{argon2}$argon2id$current");
+            user.setAuthProvider("local");
+
+            when(adminRepository.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
+            when(userRepository.findByEmailIgnoreCase("user@example.com")).thenReturn(Optional.of(user));
+            when(passwordEncoder.matches("pw123", "{argon2}$argon2id$current")).thenReturn(true);
+            when(jwtService.generateToken(10L, JwtService.ROLE_USER)).thenReturn("user-token-xxx");
+
+            controller.login(loginRequest("user@example.com", "pw123"));
+
+            verify(userRepository, never()).save(any());
         }
 
         @Test

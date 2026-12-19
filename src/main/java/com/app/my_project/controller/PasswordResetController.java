@@ -10,7 +10,7 @@ import com.app.my_project.service.OTPService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -26,7 +26,7 @@ public class PasswordResetController {
             AdminRepository adminRepository,
             OTPService otpService,
             EmailService emailService,
-            BCryptPasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
         this.adminRepository = adminRepository;
         this.otpService = otpService;
@@ -44,7 +44,7 @@ public class PasswordResetController {
 
     private final EmailService emailService;
 
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
 
      // ขอรหัส OTP - ส่งไปยังอีเมล (ค้นหาทั้ง User และ Admin)
     @PostMapping("/forgot-password")
