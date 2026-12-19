@@ -73,7 +73,7 @@ public class PricingService {
      * @throws CartValidationException ถ้าตะกร้าว่าง สินค้าหมด หรือปิดขาย
      */
     public PricedCart priceCart(String email, CartMode mode) {
-        String sql = "SELECT c.product_id, c.quantity, c.selected_option, " +
+        String sql = "SELECT c.product_id, c.quantity, c.selected_option, c.note, " +
                 "       p.name, p.price, p.options, p.category, p.image, " +
                 "       p.\"stockQuantity\" AS stock_qty, p.\"isAvailable\" AS is_available " +
                 "FROM tb_cart c " +
@@ -93,7 +93,8 @@ public class PricingService {
                 rs.getString("category"),
                 rs.getString("image"),
                 rs.getLong("stock_qty"),
-                rs.getBoolean("is_available")
+                rs.getBoolean("is_available"),
+                rs.getString("note")
         }, email, mode.value());
 
         if (rows.isEmpty()) {
@@ -111,6 +112,7 @@ public class PricingService {
             String image = (String) r[7];
             long stock = (Long) r[8];
             boolean available = (Boolean) r[9];
+            String note = (String) r[10];
 
             if (!available) {
                 throw new CartValidationException("สินค้า \"" + name + "\" ปิดการขายแล้ว กรุณานำออกจากตะกร้า");
@@ -131,7 +133,7 @@ public class PricingService {
             lines.add(new PricedLine(
                     productId, name, image, category, option,
                     round2(unitPrice), rawQty, displayQty,
-                    round2(unitPrice * displayQty)));
+                    round2(unitPrice * displayQty), note));
         }
 
         double subtotal = round2(lines.stream().mapToDouble(PricedLine::lineTotal).sum());
@@ -236,6 +238,7 @@ public class PricingService {
      * @param rawQuantity    จำนวน "ชิ้น" — ค่าที่ใช้ตัด stock และเก็บใน
      *                       tb_order_items
      * @param displayQuantity จำนวน "ออเดอร์" — ค่าที่คูณกับ unitPrice และโชว์ลูกค้า
+     * @param note           หมายเหตุของลูกค้าต่อรายการ (null = ไม่มี) — ไม่มีผลกับราคา
      */
     public record PricedLine(
             Long productId,
@@ -246,7 +249,8 @@ public class PricingService {
             double unitPrice,
             int rawQuantity,
             int displayQuantity,
-            double lineTotal) {
+            double lineTotal,
+            String note) {
     }
 
     public record PricedCart(

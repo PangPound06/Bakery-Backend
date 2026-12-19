@@ -210,6 +210,7 @@ public class DineInBillService {
             item.setPrice(line.unitPrice());
             item.setQuantity(line.displayQuantity()); // ออเดอร์โต๊ะเก็บเป็น "ออเดอร์" (บิลแปลงเป็น "ชิ้น" ตอนคัดลอก)
             item.setSelectedOption(line.selectedOption());
+            item.setNote(line.note());
             item.setImage(line.image());
             dineInOrderItemRepository.save(item);
 
@@ -397,6 +398,7 @@ public class DineInBillService {
                  */
                 copy.setQuantity(qtyHelper.toRawQty(item.getQuantity(), item.getSelectedOption()));
                 copy.setSelectedOption(item.getSelectedOption());
+                copy.setNote(item.getNote());
                 copy.setImage(item.getImage());
                 copy.setCancelledQty(0);
                 orderItemRepository.save(copy);

@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import com.app.my_project.common.CartMode;
+import com.app.my_project.common.ItemNote;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.JWTVerifier;
 import com.auth0.jwt.algorithms.Algorithm;
@@ -46,6 +47,15 @@ public class CartController {
         private Integer quantity;
         private Double price;
         private String selectedOption;
+        private String note;
+
+        public String getNote() {
+            return note;
+        }
+
+        public void setNote(String note) {
+            this.note = note;
+        }
 
         public Long getProductId() {
             return productId;
@@ -122,9 +132,11 @@ public class CartController {
         private Double price, subtotal;
         private String email, productName, category, image;
         private String selectedOption;
+        private String note;
 
         public CartItem(Long id, String email, Long productId, String productName, Integer quantity,
-                Double price, Double subtotal, String category, String image, Integer stock, String selectedOption) {
+                Double price, Double subtotal, String category, String image, Integer stock, String selectedOption,
+                String note) {
             this.id = id;
             this.email = email;
             this.productId = productId;
@@ -136,6 +148,7 @@ public class CartController {
             this.image = image;
             this.stock = stock;
             this.selectedOption = selectedOption;
+            this.note = note;
         }
 
         public Long getId() {
@@ -180,6 +193,10 @@ public class CartController {
 
         public String getSelectedOption() {
             return selectedOption;
+        }
+
+        public String getNote() {
+            return note;
         }
     }
 
@@ -273,6 +290,12 @@ public class CartController {
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                         .body(java.util.Collections.singletonMap("error", "กรุณาระบุรหัสสินค้า"));
 
+            String note = ItemNote.normalize(request.getNote());
+            if (ItemNote.tooLong(note))
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(java.util.Collections.singletonMap("error",
+                                "หมายเหตุยาวได้ไม่เกิน " + ItemNote.MAX_LENGTH + " ตัวอักษร"));
+
             int quantityToAdd = request.getQuantity() != null ? request.getQuantity() : 1;
             Long currentStock = getProductStock(conn, request.getProductId());
 
@@ -314,13 +337,14 @@ public class CartController {
             String selectedOption = request.getSelectedOption();
 
             try (PreparedStatement checkStmt = conn.prepareStatement(
+                    // รวมแถวเดิมเฉพาะเมื่อตัวเลือกและหมายเหตุตรงกัน — หมายเหตุต่างกัน = คนละแถว
                     "SELECT id, quantity, price FROM tb_cart WHERE email = ? AND product_id = ? AND cart_mode = ? AND " +
-                            "(selected_option = ? OR (selected_option IS NULL AND ? IS NULL))")) {
+                            "selected_option IS NOT DISTINCT FROM ? AND note IS NOT DISTINCT FROM ?")) {
                 checkStmt.setString(1, email);
                 checkStmt.setLong(2, request.getProductId());
                 checkStmt.setString(3, mode);
                 checkStmt.setString(4, selectedOption);
-                checkStmt.setString(5, selectedOption);
+                checkStmt.setString(5, note);
 
                 try (ResultSet rs = checkStmt.executeQuery()) {
                     if (rs.next()) {
@@ -351,7 +375,7 @@ public class CartController {
 
                         try (PreparedStatement insertStmt = conn.prepareStatement(
                                 "INSERT INTO tb_cart (email, product_id, product_name, quantity, price, category, image, subtotal, "
-                                        + "selected_option, cart_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                                        + "selected_option, cart_mode, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
                             insertStmt.setString(1, email);
                             insertStmt.setLong(2, request.getProductId());
                             insertStmt.setString(3, productName);
@@ -362,6 +386,7 @@ public class CartController {
                             insertStmt.setDouble(8, subtotal);
                             insertStmt.setString(9, selectedOption);
                             insertStmt.setString(10, mode);
+                            insertStmt.setString(11, note);
                             insertStmt.executeUpdate();
                         }
                     }
@@ -397,7 +422,7 @@ public class CartController {
             try (PreparedStatement stmt = conn.prepareStatement(
                     "SELECT c.id, c.email, c.product_id, c.product_name, c.quantity, c.price, " +
                             "c.subtotal, c.category, c.image, " +
-                            "p.\"stockQuantity\" as stock, c.selected_option " +
+                            "p.\"stockQuantity\" as stock, c.selected_option, c.note " +
                             "FROM tb_cart c " +
                             "LEFT JOIN tb_products p ON c.product_id = p.id " +
                             "WHERE c.email = ? AND c.cart_mode = ? ORDER BY c.id DESC")) {
@@ -423,7 +448,7 @@ public class CartController {
                                 price,
                                 correctSubtotal,
                                 rs.getString("category"), rs.getString("image"),
-                                rs.getInt("stock"), selectedOption));
+                                rs.getInt("stock"), selectedOption, rs.getString("note")));
 
                         totalAmount += correctSubtotal;
                         totalItems += displayQty;

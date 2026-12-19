@@ -96,6 +96,7 @@ public class OrderService {
                 entity.setPrice(item.price());
                 entity.setQuantity(item.quantity()); // raw qty
                 entity.setSelectedOption(item.selectedOption());
+                entity.setNote(item.note());
                 entity.setImage(item.image());
                 orderItemRepository.save(entity);
 
@@ -344,6 +345,7 @@ public class OrderService {
             Double price,
             int quantity,           // raw quantity (ชิ้น)
             String selectedOption,
-            String image
+            String image,
+            String note             // หมายเหตุของลูกค้าต่อรายการ (null = ไม่มี)
     ) {}
 }

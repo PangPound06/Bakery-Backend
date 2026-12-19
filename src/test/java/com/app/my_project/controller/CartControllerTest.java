@@ -1,5 +1,6 @@
 package com.app.my_project.controller;
 
+import com.app.my_project.common.ItemNote;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import org.junit.jupiter.api.BeforeEach;
@@ -121,5 +122,27 @@ class CartControllerTest {
                 controller.addToCart("Bearer " + validToken(), null, new CartController.AddToCartRequest());
 
         assertThat(r.getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("addToCart: หมายเหตุยาวเกิน 200 ตัวอักษร → 400 ก่อนแตะตะกร้า")
+    void addToCartNoteTooLong() throws Exception {
+        when(dataSource.getConnection()).thenReturn(conn);
+
+        PreparedStatement emailStmt = mock(PreparedStatement.class);
+        ResultSet emailRs = mock(ResultSet.class);
+        when(conn.prepareStatement("SELECT email FROM tb_userregister WHERE id = ?"))
+                .thenReturn(emailStmt);
+        when(emailStmt.executeQuery()).thenReturn(emailRs);
+        when(emailRs.next()).thenReturn(true);
+        when(emailRs.getString("email")).thenReturn("user@test.com");
+
+        CartController.AddToCartRequest req = new CartController.AddToCartRequest();
+        req.setProductId(1L);
+        req.setNote("ก".repeat(ItemNote.MAX_LENGTH + 1));
+        ResponseEntity<?> r = controller.addToCart("Bearer " + validToken(), null, req);
+
+        assertThat(r.getStatusCode().value()).isEqualTo(400);
+        assertThat(r.getBody().toString()).contains("หมายเหตุ");
     }
 }

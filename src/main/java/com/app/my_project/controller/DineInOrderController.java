@@ -213,6 +213,7 @@ public class DineInOrderController {
                     i.put("price", item.getPrice());
                     i.put("quantity", item.getQuantity());
                     i.put("selectedOption", item.getSelectedOption());
+                    i.put("note", item.getNote());
                     i.put("image", item.getImage());
                     itemList.add(i);
                 }

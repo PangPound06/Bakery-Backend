@@ -16,6 +16,10 @@ public class DineInOrderItemEntity {
     private Double price;
     private Integer quantity;
     private String selectedOption;
+
+    /** หมายเหตุของลูกค้าต่อรายการนี้ (เช่น "ไม่หวาน") — ไม่มีผลกับราคา */
+    @Column(name = "note", length = 200)
+    private String note;
     
     @Column(length = 2000)
     private String image;
@@ -83,5 +87,13 @@ public class DineInOrderItemEntity {
 
     public void setImage(String image) {
         this.image = image;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
     }
 }

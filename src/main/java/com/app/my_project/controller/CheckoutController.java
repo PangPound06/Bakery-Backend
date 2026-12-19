@@ -377,7 +377,7 @@ public class CheckoutController {
         return cart.lines().stream()
                 .map(l -> new PaymentStateService.CartLine(
                         l.productId(), l.productName(), l.selectedOption(),
-                        l.rawQuantity(), l.unitPrice(), l.image()))
+                        l.rawQuantity(), l.unitPrice(), l.image(), l.note()))
                 .toList();
     }
 
@@ -391,7 +391,8 @@ public class CheckoutController {
                         line.unitPrice(),
                         line.rawQuantity(), // เก็บเป็น "ชิ้น" ตาม convention เดิมของ tb_order_items
                         line.selectedOption(),
-                        line.image()))
+                        line.image(),
+                        line.note()))
                 .toList();
 
         return new OrderService.CreateOrderRequest(
@@ -418,6 +419,7 @@ public class CheckoutController {
             m.put("productName", l.productName());
             m.put("image", l.image());
             m.put("selectedOption", l.selectedOption());
+            m.put("note", l.note());
             m.put("unitPrice", l.unitPrice());
             m.put("quantity", l.displayQuantity());
             m.put("lineTotal", l.lineTotal());

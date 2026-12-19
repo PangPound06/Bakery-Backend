@@ -44,7 +44,7 @@ class OrderServiceTest {
                 "John", "0812345678", "Bangkok",
                 "note",
                 List.of(new OrderService.OrderItemRequest(
-                        10L, "Cake", 100.0, 8, "1 ปอนด์", "img.jpg"
+                        10L, "Cake", 100.0, 8, "1 ปอนด์", "img.jpg", "ใส่กล่องของขวัญ"
                 ))
         );
     }
@@ -80,7 +80,9 @@ class OrderServiceTest {
             // verify save order (2 ครั้ง: ครั้งแรกได้ id, ครั้ง 2 set ordCode)
             verify(orderRepository, times(2)).save(any());
             // verify save item
-            verify(orderItemRepository).save(any(OrderItemEntity.class));
+            ArgumentCaptor<OrderItemEntity> savedItem = ArgumentCaptor.forClass(OrderItemEntity.class);
+            verify(orderItemRepository).save(savedItem.capture());
+            assertThat(savedItem.getValue().getNote()).isEqualTo("ใส่กล่องของขวัญ");
             // verify decrease stock
             verify(stockService).decreaseStock(10L, 8);
         }

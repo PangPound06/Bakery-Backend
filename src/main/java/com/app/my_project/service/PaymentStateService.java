@@ -383,6 +383,7 @@ public class PaymentStateService {
             item.setPrice(line.unitPrice());
             item.setQuantity(line.rawQuantity());
             item.setSelectedOption(line.selectedOption());
+            item.setNote(line.note());
             item.setImage(line.image());
             item.setCancelledQty(0);
             orderItemRepository.save(item);
@@ -409,7 +410,7 @@ public class PaymentStateService {
 
     /** หนึ่งบรรทัดในตะกร้าที่คิดราคาแล้ว — quantity เป็น "ชิ้น" เหมือนใน tb_order_items */
     public record CartLine(Long productId, String productName, String selectedOption,
-            int rawQuantity, double unitPrice, String image) {}
+            int rawQuantity, double unitPrice, String image, String note) {}
 
     // ═════════════════════════════════════════════════════════════════
     // HELPERS

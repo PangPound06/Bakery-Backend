@@ -107,7 +107,7 @@ class DineInBillServiceTest {
         @DisplayName("ราคาจากตะกร้าทานในร้านที่ server คิด + ตัด stock เป็นชิ้น + ล้างเฉพาะตะกร้าทานในร้าน")
         void pricesFromDineInCart() {
             PricingService.PricedLine cake = new PricingService.PricedLine(
-                    7L, "เค้กส้ม", "img", "cake", "1 ปอนด์ (8 ชิ้น)", 560.0, 8, 1, 560.0);
+                    7L, "เค้กส้ม", "img", "cake", "1 ปอนด์ (8 ชิ้น)", 560.0, 8, 1, 560.0, "เขียนชื่อบนเค้ก");
             when(pricingService.priceCart(EMAIL, CartMode.DINE_IN))
                     .thenReturn(new PricingService.PricedCart(List.of(cake), 560.0, 0.0, 560.0));
             when(dineInOrderRepository.save(any())).thenAnswer(inv -> {
@@ -127,6 +127,7 @@ class DineInBillServiceTest {
             verify(dineInOrderItemRepository).save(item.capture());
             assertThat(item.getValue().getQuantity()).isEqualTo(1);
             assertThat(item.getValue().getPrice()).isEqualTo(560.0);
+            assertThat(item.getValue().getNote()).isEqualTo("เขียนชื่อบนเค้ก");
             verify(stockService).decreaseStock(7L, 8);
             verify(cartService).clear(EMAIL, CartMode.DINE_IN);
         }
@@ -164,7 +165,7 @@ class DineInBillServiceTest {
 
         private void cartWithOneItem() {
             PricingService.PricedLine line = new PricingService.PricedLine(
-                    1L, "ชาไทย", "img", "drink", null, 45.0, 1, 1, 45.0);
+                    1L, "ชาไทย", "img", "drink", null, 45.0, 1, 1, 45.0, null);
             when(pricingService.priceCart(EMAIL, CartMode.DINE_IN))
                     .thenReturn(new PricingService.PricedCart(List.of(line), 45.0, 0.0, 45.0));
             when(dineInOrderRepository.save(any())).thenAnswer(inv -> {

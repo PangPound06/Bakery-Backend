@@ -133,6 +133,7 @@ public class OrderReportService {
             m.put("price", item.getPrice());
             m.put("quantity", item.getQuantity());
             m.put("selectedOption", item.getSelectedOption());
+            m.put("note", item.getNote());
             // หมายเหตุ: list view ไม่ต้องใช้รูป → ไม่เรียก findImage (ลดภาระ DB)
             result.computeIfAbsent(item.getOrderId(), k -> new ArrayList<>()).add(m);
         }

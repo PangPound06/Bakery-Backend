@@ -28,6 +28,10 @@ public class OrderItemEntity {
     @Column(name = "selected_option")
     private String selectedOption;
 
+    /** หมายเหตุของลูกค้าต่อรายการนี้ (เช่น "ไม่หวาน") — ไม่มีผลกับราคา */
+    @Column(name = "note", length = 200)
+    private String note;
+
     @Column(name = "image") // ✅ เพิ่ม field นี้
     private String image;
 
@@ -111,5 +115,13 @@ public class OrderItemEntity {
 
     public void setCancelledQty(Integer cancelledQty) {
         this.cancelledQty = cancelledQty;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
     }
 }

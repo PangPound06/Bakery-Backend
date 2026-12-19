@@ -186,7 +186,8 @@ public class OrderController {
                             asDouble(m.get("price")),
                             asInt(m.get("quantity")),
                             asString(m.get("selectedOption")),
-                            asString(m.get("image"))));
+                            asString(m.get("image")),
+                            null)); // order ที่แอดมินสร้างเอง (POS) ไม่มีหมายเหตุต่อรายการ
                 }
             }
         }
@@ -521,6 +522,7 @@ public class OrderController {
         m.put("price", item.getPrice());
         m.put("quantity", item.getQuantity());
         m.put("selectedOption", item.getSelectedOption());
+        m.put("note", item.getNote());
         m.put("image", image);
         // ✅ หน้ายกเลิกบางรายการต้องรู้ว่าเหลือให้ยกเลิกได้อีกเท่าไหร่
         m.put("cancelledQty", item.getCancelledQty());

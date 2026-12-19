@@ -132,7 +132,7 @@ class PaymentStateServiceDiscardTest {
     class Reuse {
 
         private final List<PaymentStateService.CartLine> cart = List.of(
-                new PaymentStateService.CartLine(10L, "ครัวซองต์", null, 1, 55.0, "img"));
+                new PaymentStateService.CartLine(10L, "ครัวซองต์", null, 1, 55.0, "img", null));
 
         @Test
         @DisplayName("ไม่มีแถวรอจ่าย → null (ให้สร้างใหม่)")
