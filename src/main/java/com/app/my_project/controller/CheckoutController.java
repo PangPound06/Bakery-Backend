@@ -4,6 +4,7 @@ import com.app.my_project.common.CartMode;
 import com.app.my_project.common.CheckoutMethod;
 import com.app.my_project.common.CurrentUser;
 import com.app.my_project.common.Fulfillment;
+import com.app.my_project.entity.DineInOrderEntity;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.StoreBranchEntity;
 import com.app.my_project.entity.StoreSettingEntity;
@@ -68,6 +69,7 @@ public class CheckoutController {
     private final ReceiveSlotService receiveSlotService;
     private final StoreBranchService storeBranchService;
     private final OrderCodeService orderCodeService;
+    private final DineInBillService dineInBillService;
 
     public CheckoutController(CurrentUser currentUser,
             OrderRepository orderRepository,
@@ -82,7 +84,8 @@ public class CheckoutController {
             ReceiveDetailsService receiveDetailsService,
             ReceiveSlotService receiveSlotService,
             StoreBranchService storeBranchService,
-            OrderCodeService orderCodeService) {
+            OrderCodeService orderCodeService,
+            DineInBillService dineInBillService) {
         this.currentUser = currentUser;
         this.orderRepository = orderRepository;
         this.orderService = orderService;
@@ -97,6 +100,7 @@ public class CheckoutController {
         this.receiveSlotService = receiveSlotService;
         this.storeBranchService = storeBranchService;
         this.orderCodeService = orderCodeService;
+        this.dineInBillService = dineInBillService;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -164,6 +168,12 @@ public class CheckoutController {
         String email = resolveEmail(auth);
         if (email == null)
             return unauthorized();
+
+        // มีมื้อทานที่ร้านที่ยังไม่จ่าย → ต้องเช็กบิลโต๊ะก่อน (BUSINESS_RULES ข้อ 6)
+        // หน้าเว็บกันไว้แล้ว ที่นี่กันอีกชั้น — เช็กก่อนคิดราคา/สร้าง order จึงไม่แตะ stock หรือการจ่ายเงิน
+        List<DineInOrderEntity> openMeal = dineInBillService.activeTableOrders(email, null);
+        if (!openMeal.isEmpty())
+            return openDineInMeal(openMeal.get(0).getTableNo());
 
         ReceiveDetailsService.Details receive;
         try {
@@ -443,6 +453,15 @@ public class CheckoutController {
                 : st.getClosedMessage());
         resp.put("reopenAt", st.getReopenAt() == null ? "" : st.getReopenAt());
         return ResponseEntity.status(403).body(resp);
+    }
+
+    /** 409 — ลูกค้ายังมีบิลโต๊ะค้าง (หน้าเว็บแสดง error ตามปกติ) */
+    private static ResponseEntity<?> openDineInMeal(String tableNo) {
+        String table = isBlank(tableNo) ? "" : " (โต๊ะ " + tableNo + ")";
+        return ResponseEntity.status(409).body(Map.of(
+                "success", false,
+                "openDineIn", true,
+                "error", "ยังมีบิลทานที่ร้าน" + table + " ที่ยังไม่ได้เช็กบิล กรุณาชำระบิลโต๊ะก่อนสั่งออนไลน์"));
     }
 
     private ResponseEntity<?> unauthorized() {
