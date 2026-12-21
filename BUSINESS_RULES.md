@@ -116,6 +116,7 @@
 - ใช้สีและตัวอักษรจาก token ใน `my-app/app/globals.css` เท่านั้น (`bg-brick`, `text-ink`, `font-display` …) ห้ามใช้สี Tailwind เดิม (amber/orange/gray …) หรือ hex ใหม่
 - **ยกเว้นหลังร้าน (admin)** — `app/admin/**`, `components/admin/**`, `components/layout/AdminSidebar.tsx` ใช้ชุดสีเดิม (amber/orange/gray) ตามที่เจ้าของร้านสั่ง ห้ามเปลี่ยนเป็น token
   ของที่ใช้ร่วมกับหน้าลูกค้า: `Pagination` ส่ง `tone="admin"` · ป้ายสถานะจ่ายใช้ `adminPaymentStatusBadge`
+  หลังร้านต้องใช้บน iPad ได้สวยทั้งแนวตั้งและแนวนอน (768–1366px): ต่ำกว่า xl แถบเมนูเหลือไอคอน กดแล้วเมนูเต็มลอยทับ (`AdminSidebar`) · ตารางต่ำกว่า lg เป็นการ์ด — ใส่ class `stack-table` ที่ `<table>` + `useStackTable()` ที่กล่องครอบ (`components/admin/shared/useStackTable.ts`) หรือทำการ์ดเฉพาะ (ตารางออเดอร์เป็นการ์ดจนถึง xl)
 - ปุ่มใช้ `components/ds` (Button, ChoiceCard, Dialog …) — ปุ่มหลักสีส้มอิฐมีได้ปุ่มเดียวต่อหน้าจอ ปุ่มเป็นทรงแคปซูล
 - **ห้ามข้อความ/ปุ่มทับรูปหรือทับกันเอง** — ห้ามวางรูปแบบ absolute ใต้ข้อความ ให้แยกคนละช่องใน grid/flex
 - ต้องดูทั้งจอมือถือ (กว้าง 393px) และจอคอม (1440px) ก่อนส่งงานทุกครั้ง รวมถึงชื่อสินค้ายาว ๆ
