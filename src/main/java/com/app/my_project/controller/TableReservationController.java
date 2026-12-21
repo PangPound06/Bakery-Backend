@@ -1,5 +1,6 @@
 package com.app.my_project.controller;
 
+import com.app.my_project.service.FinishedRecordsCleaner;
 import com.app.my_project.common.ApiResponse;
 import com.app.my_project.dto.request.CreateReservationRequest;
 import com.app.my_project.dto.request.UpdateReservationStatusRequest;
@@ -357,7 +358,7 @@ public class TableReservationController {
     }
 
     /** สถานะที่จบแล้ว — ไม่ต้องเก็บไว้ ลบทิ้งได้ทั้งหมดในครั้งเดียว */
-    static final List<String> FINISHED_STATUSES = List.of("completed", "cancelled");
+    static final List<String> FINISHED_STATUSES = FinishedRecordsCleaner.FINISHED_RESERVATION_STATUSES;
 
     // 9. ADMIN — ลบการจองที่จบแล้วทั้งหมด (เสร็จสิ้น + ยกเลิก) ไม่ให้ข้อมูลค้างในฐานข้อมูล
     //    การจองที่ยังรอยืนยัน/ยืนยันแล้วไม่ถูกแตะ

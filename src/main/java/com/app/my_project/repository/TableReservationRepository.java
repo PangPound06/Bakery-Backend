@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
@@ -20,6 +21,16 @@ public interface TableReservationRepository extends JpaRepository<TableReservati
     @Modifying
     @Query("delete from TableReservationEntity r where r.status in :statuses")
     int deleteByStatuses(@Param("statuses") Collection<String> statuses);
+
+    /**
+     * ลบการจองที่จบแล้วตามสถานะ ซึ่งเปลี่ยนสถานะก่อนเวลานี้ (แถวเก่าที่ไม่มี updatedAt ใช้ createdAt) — คืนจำนวนที่ลบ
+     * ใช้กับงานลบอัตโนมัติ (FinishedRecordsCleaner)
+     */
+    @Modifying
+    @Query("delete from TableReservationEntity r where r.status in :statuses"
+            + " and coalesce(r.updatedAt, r.createdAt) < :before")
+    int deleteByStatusesFinishedBefore(@Param("statuses") Collection<String> statuses,
+            @Param("before") LocalDateTime before);
 
     // ดึงการจองทั้งหมดของ user
     List<TableReservationEntity> findByEmailOrderByReservationDateDescReservationTimeDesc(String email);

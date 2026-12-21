@@ -104,9 +104,10 @@
 - บุฟเฟต์: 1,599 ฿/คน สูงสุด 8 คน สั่งได้ 100 นาทีนับจากรอบแรก หมดเวลาแล้วสั่งเพิ่มไม่ได้แต่เช็กบิลได้
 - สั่งเป็น "รอบ" ส่งเข้าครัวทีละรอบ พร้อมหมายเหตุถึงครัวได้ไม่เกิน 200 ตัวอักษร
 - **เช็กบิลได้เมื่อครัวทำเสร็จทุกรอบเท่านั้น** (backend ตอบ 409 ถ้ายังมีรอบที่ทำไม่เสร็จ)
+- **ลบรอบอาหารอัตโนมัติ 24 ชั่วโมงหลังจบ** (ทุกชั่วโมง นาทีที่ 7 · `service/FinishedRecordsCleaner`): รอบที่ยกเลิก และรอบที่บิลโต๊ะจ่ายแล้ว — รอบที่ยังไม่จ่าย (ลูกค้ายังนั่งอยู่) ห้ามลบ · บิลและรายการในบิล (tb_orders / tb_order_items) ไม่ถูกลบ ยอดขายไม่กระทบ
 - ปุ่ม "ชำระกับพนักงาน" ยังไม่แจ้งร้านจริง (ยังไม่มี backend) — ข้อความบนหน้าจอต้องไม่บอกว่าแจ้งแล้ว
 
-**test:** `DineInBillServiceTest`, `DineInOrderControllerTest`, `CheckoutControllerOpenDineInTest`
+**test:** `DineInBillServiceTest`, `DineInOrderControllerTest`, `CheckoutControllerOpenDineInTest`, `FinishedRecordsCleanerTest`
 
 ---
 
@@ -180,8 +181,9 @@
 - ลูกค้าเห็นการจัดส่งได้เฉพาะ order ของตัวเอง (ของคนอื่นตอบ 404 เหมือนไม่มี) · endpoint ของไรเดอร์อยู่ใต้ `/api/admin/**`
 - เก็บไม่สะสม: ลบข้อมูลติดตาม (เส้นทาง + ตำแหน่งไรเดอร์) วันละครั้ง 03:27 น. — ส่งสำเร็จเกิน 7 วัน และเริ่มส่งแต่ค้างไม่ปิดงานเกิน 30 วัน (`service/DeliveryTrackingCleaner`) · ตัว order ไม่ถูกลบ
 - การจองโต๊ะที่จบแล้ว (เสร็จสิ้น/ยกเลิก) แอดมินลบทั้งหมดได้ในครั้งเดียว (`DELETE /api/reservations/admin/finished`) — ที่รอยืนยัน/ยืนยันแล้วไม่ถูกแตะ
+  และระบบลบให้อัตโนมัติเมื่อจบแล้วเกิน 24 ชั่วโมง (นับจากเวลาที่เปลี่ยนสถานะ `updatedAt` · `service/FinishedRecordsCleaner`) · การแจ้งเตือนที่ส่งไปแล้วไม่ถูกลบตาม (ลบตามรอบของข้อ 10)
 
-**test:** `AStarRouterTest`, `RoutePlannerTest`, `RouteProgressTest`, `RouteSourcesParseTest`, `DeliveryServiceTest`, `DeliveryControllerTest`, `DeliveryTrackingCleanerTest`, `ReceiveDetailsServiceTest` (หมุดปลายทาง), `TableReservationControllerTest` (ลบการจองที่จบแล้ว), `OrderServiceTest` (แบ่งหน้าที่ Manage Orders / Delivery)
+**test:** `AStarRouterTest`, `RoutePlannerTest`, `RouteProgressTest`, `RouteSourcesParseTest`, `DeliveryServiceTest`, `DeliveryControllerTest`, `DeliveryTrackingCleanerTest`, `ReceiveDetailsServiceTest` (หมุดปลายทาง), `TableReservationControllerTest` (ลบการจองที่จบแล้ว), `FinishedRecordsCleanerTest` (ลบอัตโนมัติ 24 ชม.), `OrderServiceTest` (แบ่งหน้าที่ Manage Orders / Delivery)
 
 ---
 
