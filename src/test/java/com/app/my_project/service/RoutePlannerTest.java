@@ -9,19 +9,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Optional;
 import com.app.my_project.common.GeoPoint;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-/** ลำดับแหล่งเส้นทาง: A* → ORS → เส้นตรง (ระบบติดตามต้องใช้ได้แม้บริการภายนอกล่ม) */
+/** A* บน server → หาไม่ได้ใช้เส้นตรง (ระบบติดตามต้องใช้ได้แม้บริการภายนอกล่ม) */
 @ExtendWith(MockitoExtension.class)
 class RoutePlannerTest {
 
     @Mock private OverpassClient overpass;
-    @Mock private OrsClient ors;
     @InjectMocks private RoutePlanner planner;
 
     private final GeoPoint shop = new GeoPoint(13.750, 100.500);
@@ -38,48 +36,34 @@ class RoutePlannerTest {
     }
 
     @Test
-    @DisplayName("ดึงถนนได้ → ใช้ A* และยังเก็บผล ORS ไว้เทียบ")
+    @DisplayName("ดึงข้อมูลถนนได้ → ใช้เส้น A* ต่อปลายถึงร้านและบ้าน")
     void astarFirst() throws Exception {
         when(overpass.fetchRoads(any())).thenReturn(straightRoad());
-        when(ors.route(shop, home)).thenReturn(Optional.of(new OrsClient.OrsRoute(List.of(shop, home), 250, 60)));
 
         RoutePlanner.Plan plan = planner.plan(shop, home);
 
         assertThat(plan.source()).isEqualTo(RoutePlanner.Source.ASTAR);
         assertThat(plan.astar()).isPresent();
-        assertThat(plan.ors()).isPresent();
         assertThat(plan.path().getFirst()).isEqualTo(shop);
         assertThat(plan.path().getLast()).isEqualTo(home);
     }
 
     @Test
-    @DisplayName("Overpass ล่ม → ใช้ ORS")
-    void fallbackToOrs() throws Exception {
-        when(overpass.fetchRoads(any())).thenThrow(new IOException("down"));
-        when(ors.route(shop, home)).thenReturn(Optional.of(new OrsClient.OrsRoute(List.of(shop, home), 250, 60)));
-
-        assertThat(planner.plan(shop, home).source()).isEqualTo(RoutePlanner.Source.ORS);
-    }
-
-    @Test
-    @DisplayName("ล่มทั้งคู่ → เส้นตรง ระบบไม่ล้ม")
+    @DisplayName("Overpass ล่ม → เส้นตรง ระบบไม่ล้ม")
     void fallbackToStraight() throws Exception {
         when(overpass.fetchRoads(any())).thenThrow(new IOException("down"));
-        when(ors.route(shop, home)).thenReturn(Optional.empty());
 
         RoutePlanner.Plan plan = planner.plan(shop, home);
 
         assertThat(plan.source()).isEqualTo(RoutePlanner.Source.STRAIGHT);
         assertThat(plan.path()).containsExactly(shop, home);
+        assertThat(plan.astar()).isEmpty();
     }
 
     @Test
-    @DisplayName("ไกลเกิน 15 กม. ไม่ดึงข้อมูลถนนมาทำ A*")
+    @DisplayName("ไกลเกิน 15 กม. server ไม่ดึงข้อมูลถนน (เครื่องไรเดอร์คำนวณแทน)")
     void farAway_skipsAstar() throws Exception {
-        GeoPoint pattaya = new GeoPoint(12.93, 100.88);
-        when(ors.route(shop, pattaya)).thenReturn(Optional.empty());
-
-        planner.plan(shop, pattaya);
+        assertThat(planner.plan(shop, new GeoPoint(12.93, 100.88)).source()).isEqualTo(RoutePlanner.Source.STRAIGHT);
 
         verify(overpass, never()).fetchRoads(any());
     }

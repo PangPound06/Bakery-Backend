@@ -39,6 +39,8 @@ public class DeliveryService {
     /** เส้นทาง A* จากเครื่องไรเดอร์: จำนวนจุดสูงสุด และปลายเส้นห่างจากร้าน/บ้านได้ไม่เกินนี้ */
     static final int MAX_ROUTE_POINTS = 5_000;
     static final double END_TOLERANCE_M = 50;
+    /** ไรเดอร์ขยับไปได้ระหว่างที่เครื่องกำลังคำนวณเส้นใหม่ */
+    static final double RIDER_TOLERANCE_M = 500;
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -54,14 +56,16 @@ public class DeliveryService {
     private final StoreBranchService branches;
     private final DeliveryTrackingRepository tracking;
     private final RoutePlanner planner;
+    private final RiderSpeed riderSpeed;
 
     public DeliveryService(OrderRepository orders, OrderService orderService, StoreBranchService branches,
-            DeliveryTrackingRepository tracking, RoutePlanner planner) {
+            DeliveryTrackingRepository tracking, RoutePlanner planner, RiderSpeed riderSpeed) {
         this.orders = orders;
         this.orderService = orderService;
         this.branches = branches;
         this.tracking = tracking;
         this.planner = planner;
+        this.riderSpeed = riderSpeed;
     }
 
     /** งานของไรเดอร์ในสาขาที่ขอ: order จัดส่งที่จ่ายแล้ว รอออกส่งหรือกำลังส่ง */
@@ -120,9 +124,11 @@ public class DeliveryService {
     /**
      * เส้นทาง A* จากเครื่องไรเดอร์ (my-app/lib/delivery/astar.ts) — ใช้เมื่อ server ดึงข้อมูลถนนมาคำนวณเองไม่ได้
      *
-     * ระยะทางคิดใหม่จากเส้นที่ส่งมา ไม่รับตัวเลขจากหน้าเว็บ · เส้นต้องเริ่มที่สาขาและจบที่หมุดลูกค้าของ order นี้
+     * เส้นเริ่มที่สาขา = วางแผนครั้งแรก: เก็บเป็นเส้นทางของการจัดส่ง พร้อมระยะและจำนวน node
+     * เส้นเริ่มที่ไรเดอร์ = ออกนอกเส้นทาง: เปลี่ยนเป็นเส้นใหม่ ลูกค้าเห็นในรอบดึงข้อมูลถัดไป
+     * ระยะทางคิดใหม่จากเส้นที่ส่งมา ไม่รับตัวเลขจากหน้าเว็บ · ทุกเส้นต้องจบที่หมุดลูกค้าของ order นี้
      *
-     * @param path  ร้าน → จุดบนถนน → บ้านลูกค้า
+     * @param path  จุดเริ่ม → จุดบนถนน → บ้านลูกค้า
      * @param nodes จำนวน node ที่ A* เปิดดู
      */
     public synchronized Result saveAstar(Long orderId, List<GeoPoint> path, int nodes) {
@@ -134,18 +140,24 @@ public class DeliveryService {
         if (!SHIPPING.equals(order.getOrderStatus()) || row.isEmpty())
             return Result.of(Outcome.NOT_SHIPPING);
         DeliveryTrackingEntity t = row.get();
-        if (nodes < 1 || !connects(path, t.origin(), destinationOf(order)))
+        if (nodes < 1 || !endsAt(path, destinationOf(order)))
             return Result.of(Outcome.INVALID_ROUTE);
 
-        t.applyAstar(toJson(path), RouteProgress.length(path),
-                RouteProgress.length(path.subList(1, path.size() - 1)), nodes);
+        GeoPoint start = path.getFirst();
+        if (start.distanceTo(t.origin()) <= END_TOLERANCE_M) {
+            double roadMeters = RouteProgress.length(path.subList(1, path.size() - 1));
+            t.planAstar(toJson(path), RouteProgress.length(path), roadMeters, nodes);
+        } else if (t.rider() != null && start.distanceTo(t.rider()) <= RIDER_TOLERANCE_M) {
+            t.rerouteAstar(toJson(path));
+        } else {
+            return Result.of(Outcome.INVALID_ROUTE);
+        }
         return new Result(Outcome.OK, view(order, tracking.save(t)));
     }
 
-    private static boolean connects(List<GeoPoint> path, GeoPoint origin, GeoPoint destination) {
+    private static boolean endsAt(List<GeoPoint> path, GeoPoint destination) {
         return destination != null && path.size() >= 3 && path.size() <= MAX_ROUTE_POINTS
                 && path.stream().allMatch(GeoPoint::insideThailand)
-                && path.getFirst().distanceTo(origin) <= END_TOLERANCE_M
                 && path.getLast().distanceTo(destination) <= END_TOLERANCE_M;
     }
 
@@ -244,14 +256,14 @@ public class DeliveryService {
         GeoPoint from = t.rider() != null ? t.rider() : t.origin();
         Double remaining = route.isEmpty() ? null
                 : t.isCompleted() ? 0.0 : RouteProgress.remainingMeters(route, from);
-        Double eta = remaining == null ? null
-                : RouteProgress.etaSeconds(remaining, t.getOrsDistanceM(), t.getOrsDurationS());
+        RiderSpeed.Average speed = riderSpeed.average();
+        Double eta = remaining == null ? null : remaining / speed.metersPerSecond();
         String originName = t.getOriginBranchId() == null ? null : branchNames.get(t.getOriginBranchId());
 
         return new DeliveryView(order.getId(), order.getOrdCode(), order.getOrderStatus(), order.getReceiverName(),
                 order.getReceiverAddress(), order.getBranchId(), branchName, destination, t.origin(), originName,
-                t.rider(), t.getRiderUpdatedAt(), route, t.getRouteSource(), t.getRouteDistanceM(), remaining, eta, t.getAstarDistanceM(),
-                t.getAstarNodes(), t.getOrsDistanceM(), t.getOrsDurationS(), t.getStartedAt(), t.getCompletedAt());
+                t.rider(), t.getRiderUpdatedAt(), route, t.getRouteSource(), t.getRouteDistanceM(), remaining, eta,
+                speed.metersPerSecond(), speed.measured(), t.getAstarDistanceM(), t.getAstarNodes(), t.getStartedAt(), t.getCompletedAt());
     }
 
     static String toJson(List<GeoPoint> path) {

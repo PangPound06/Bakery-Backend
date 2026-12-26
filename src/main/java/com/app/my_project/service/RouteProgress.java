@@ -3,11 +3,8 @@ package com.app.my_project.service;
 import java.util.List;
 import com.app.my_project.common.GeoPoint;
 
-/** ระยะทางที่เหลือและเวลาถึงโดยประมาณ จากตำแหน่งไรเดอร์บนเส้นทางที่วางแผนไว้ */
+/** ระยะทางที่เหลือ จากตำแหน่งไรเดอร์บนเส้นทางที่วางแผนไว้ */
 public final class RouteProgress {
-
-    /** ความเร็วเฉลี่ยมอเตอร์ไซค์ในเมือง (25 กม./ชม.) ใช้เมื่อไม่มีเวลาจาก OpenRouteService */
-    static final double DEFAULT_SPEED_MPS = 25_000.0 / 3600;
 
     private RouteProgress() {}
 
@@ -40,15 +37,5 @@ public final class RouteProgress {
         for (int i = from + 1; i < route.size(); i++)
             sum += route.get(i - 1).distanceTo(route.get(i));
         return sum;
-    }
-
-    /**
-     * เวลาที่เหลือ (วินาที) — ใช้ความเร็วเฉลี่ยจาก OpenRouteService ถ้ามี ไม่งั้นใช้ค่าเริ่มต้น
-     */
-    public static double etaSeconds(double remainingMeters, Double orsMeters, Double orsSeconds) {
-        double speed = orsMeters != null && orsSeconds != null && orsSeconds > 0 && orsMeters > 0
-                ? orsMeters / orsSeconds
-                : DEFAULT_SPEED_MPS;
-        return remainingMeters / speed;
     }
 }

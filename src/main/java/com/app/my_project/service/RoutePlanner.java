@@ -10,10 +10,10 @@ import java.util.Optional;
 import com.app.my_project.common.GeoPoint;
 
 /**
- * วางเส้นทางจากร้านไปบ้านลูกค้า — A* ของเราเป็นหลัก, OpenRouteService เป็นตัวเทียบ/สำรอง
+ * วางเส้นทางจากร้านไปบ้านลูกค้าด้วย A* ของเรา
  *
- * ลำดับที่ใช้แสดง: A* → ORS → เส้นตรง (ระบบติดตามยังใช้ได้แม้ทั้งสองแหล่งล่ม)
- * A* ทำเฉพาะระยะไม่เกิน {@link #MAX_ASTAR_METERS} — ไกลกว่านั้นข้อมูลถนนใหญ่เกินจะดึงมาคำนวณบน server
+ * หาไม่ได้ = เส้นตรงไว้ก่อน แล้วเครื่องไรเดอร์คำนวณ A* มาแทน (DeliveryService.saveAstar)
+ * บน server ทำเฉพาะระยะไม่เกิน {@link #MAX_ASTAR_METERS} — ไกลกว่านั้นข้อมูลถนนใหญ่เกินหน่วยความจำ ให้เครื่องไรเดอร์ทำ
  */
 @Service
 public class RoutePlanner {
@@ -25,36 +25,28 @@ public class RoutePlanner {
     static final double MIN_MARGIN_METERS = 1_000;
     static final double MARGIN_RATIO = 0.3;
 
-    public enum Source { ASTAR, ORS, STRAIGHT }
+    public enum Source { ASTAR, STRAIGHT }
 
     /**
-     * @param path       เส้นทางที่ใช้แสดง
-     * @param astar      ผล A* (ว่าง = ไม่ได้คำนวณ/ไปไม่ถึง)
-     * @param ors        ผล ORS (ว่าง = ไม่มี key/เรียกไม่สำเร็จ)
+     * @param path  เส้นทางที่ใช้แสดง
+     * @param astar ผล A* (ว่าง = ไม่ได้คำนวณ/ไปไม่ถึง)
      */
     public record Plan(List<GeoPoint> path, Source source, double meters,
-            Optional<AStarRouter.Result> astar, Optional<OrsClient.OrsRoute> ors) {}
+            Optional<AStarRouter.Result> astar) {}
 
     private final OverpassClient overpass;
-    private final OrsClient ors;
 
-    public RoutePlanner(OverpassClient overpass, OrsClient ors) {
+    public RoutePlanner(OverpassClient overpass) {
         this.overpass = overpass;
-        this.ors = ors;
     }
 
     public Plan plan(GeoPoint origin, GeoPoint destination) {
         Optional<AStarRouter.Result> astar = astar(origin, destination);
-        Optional<OrsClient.OrsRoute> orsRoute = orsRoute(origin, destination);
-
         if (astar.isPresent()) {
             List<GeoPoint> path = withEnds(origin, astar.get().path(), destination);
-            return new Plan(path, Source.ASTAR, RouteProgress.length(path), astar, orsRoute);
+            return new Plan(path, Source.ASTAR, RouteProgress.length(path), astar);
         }
-        if (orsRoute.isPresent())
-            return new Plan(orsRoute.get().path(), Source.ORS, orsRoute.get().meters(), astar, orsRoute);
-        List<GeoPoint> straight = List.of(origin, destination);
-        return new Plan(straight, Source.STRAIGHT, origin.distanceTo(destination), astar, orsRoute);
+        return new Plan(List.of(origin, destination), Source.STRAIGHT, origin.distanceTo(destination), astar);
     }
 
     private Optional<AStarRouter.Result> astar(GeoPoint origin, GeoPoint destination) {
@@ -69,19 +61,7 @@ public class RoutePlanner {
             Thread.currentThread().interrupt();
             return Optional.empty();
         } catch (Exception e) {
-            log.warn("A*: ดึงข้อมูลถนนไม่สำเร็จ ใช้แหล่งสำรอง — {}", e.toString());
-            return Optional.empty();
-        }
-    }
-
-    private Optional<OrsClient.OrsRoute> orsRoute(GeoPoint origin, GeoPoint destination) {
-        try {
-            return ors.route(origin, destination);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Optional.empty();
-        } catch (Exception e) {
-            log.warn("OpenRouteService ไม่สำเร็จ — {}", e.toString());
+            log.warn("A*: ดึงข้อมูลถนนไม่สำเร็จ ให้เครื่องไรเดอร์คำนวณแทน — {}", e.toString());
             return Optional.empty();
         }
     }

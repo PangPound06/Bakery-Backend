@@ -5,7 +5,6 @@ import java.time.LocalDateTime;
 import java.util.Locale;
 import com.app.my_project.common.GeoPoint;
 import com.app.my_project.service.AStarRouter;
-import com.app.my_project.service.OrsClient;
 import com.app.my_project.service.RoutePlanner;
 
 /**
@@ -46,12 +45,6 @@ public class DeliveryTrackingEntity {
     @Column(name = "astar_nodes")
     private Integer astarNodes;
 
-    @Column(name = "ors_distance_m")
-    private Double orsDistanceM;
-
-    @Column(name = "ors_duration_s")
-    private Double orsDurationS;
-
     @Column(name = "rider_lat")
     private Double riderLat;
 
@@ -83,17 +76,20 @@ public class DeliveryTrackingEntity {
         this.routeDistanceM = plan.meters();
         this.astarDistanceM = plan.astar().map(AStarRouter.Result::meters).orElse(null);
         this.astarNodes = plan.astar().map(AStarRouter.Result::expanded).orElse(null);
-        this.orsDistanceM = plan.ors().map(OrsClient.OrsRoute::meters).orElse(null);
-        this.orsDurationS = plan.ors().map(OrsClient.OrsRoute::seconds).orElse(null);
     }
 
-    /** ผล A* ที่คำนวณในเครื่องไรเดอร์ (ตอน server ดึงข้อมูลถนนไม่ได้) — ผล ORS เดิมเก็บไว้เทียบ */
-    public void applyAstar(String routeJson, double routeMeters, double roadMeters, int nodes) {
-        this.routeJson = routeJson;
-        this.routeSource = RoutePlanner.Source.ASTAR.name().toLowerCase(Locale.ROOT);
+    /** เส้นทาง A* ที่เครื่องไรเดอร์คำนวณให้ (server หาเองไม่ได้) */
+    public void planAstar(String routeJson, double routeMeters, double roadMeters, int nodes) {
+        rerouteAstar(routeJson);
         this.routeDistanceM = routeMeters;
         this.astarDistanceM = roadMeters;
         this.astarNodes = nodes;
+    }
+
+    /** ไรเดอร์ออกนอกเส้นทาง: เปลี่ยนแค่เส้นที่เหลือ — ระยะและผล A* ที่วางแผนไว้คงเดิม */
+    public void rerouteAstar(String routeJson) {
+        this.routeJson = routeJson;
+        this.routeSource = RoutePlanner.Source.ASTAR.name().toLowerCase(Locale.ROOT);
     }
 
     public void moveRider(GeoPoint at, LocalDateTime when) {
@@ -118,8 +114,6 @@ public class DeliveryTrackingEntity {
     public Double getRouteDistanceM() { return routeDistanceM; }
     public Double getAstarDistanceM() { return astarDistanceM; }
     public Integer getAstarNodes() { return astarNodes; }
-    public Double getOrsDistanceM() { return orsDistanceM; }
-    public Double getOrsDurationS() { return orsDurationS; }
     public LocalDateTime getRiderUpdatedAt() { return riderUpdatedAt; }
     public LocalDateTime getStartedAt() { return startedAt; }
     public LocalDateTime getCompletedAt() { return completedAt; }

@@ -19,7 +19,7 @@ import com.app.my_project.common.GeoPoint;
 /**
  * ดึงถนนจาก OpenStreetMap (Overpass API — ฟรี ไม่ต้องมี key) ในกรอบสี่เหลี่ยม แล้วสร้างเป็น {@link RoadGraph}
  *
- * เอาเฉพาะถนนที่รถมอเตอร์ไซค์วิ่งได้ (ไม่เอาทางเดินเท้า/ทางจักรยาน) และเคารพถนนเดินรถทางเดียว
+ * เอาเฉพาะถนนที่มอเตอร์ไซค์วิ่งได้ (ไม่เอาทางด่วน/ถนนที่ห้ามมอเตอร์ไซค์/ทางเดินเท้า/ทางจักรยาน) และเคารพถนนเดินรถทางเดียว
  */
 @Component
 public class OverpassClient {
@@ -31,9 +31,10 @@ public class OverpassClient {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     static final Set<String> DRIVABLE = Set.of(
-            "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
-            "living_street", "service", "motorway_link", "trunk_link", "primary_link", "secondary_link",
-            "tertiary_link");
+            "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
+            "living_street", "service", "trunk_link", "primary_link", "secondary_link", "tertiary_link");
+    /** ตัดถนนที่ติดป้ายห้ามมอเตอร์ไซค์ (เช่น ช่องทางหลักวิภาวดีฯ, สะพานพระราม 8) */
+    private static final String MOTORCYCLE_ALLOWED = "[\"motorcycle\"!=\"no\"][\"motorroad\"!=\"yes\"]";
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
@@ -51,19 +52,23 @@ public class OverpassClient {
     }
 
     public RoadGraph fetchRoads(Bounds box) throws IOException, InterruptedException {
-        String query = String.format(Locale.ROOT,
-                "[out:json][timeout:25];way[\"highway\"~\"^(%s)$\"](%.6f,%.6f,%.6f,%.6f);(._;>;);out body;",
-                String.join("|", DRIVABLE), box.south(), box.west(), box.north(), box.east());
         HttpRequest request = HttpRequest.newBuilder(URI.create(ENDPOINT))
                 .timeout(TIMEOUT)
                 .header("User-Agent", USER_AGENT)
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString("data=" + URLEncoder.encode(query, StandardCharsets.UTF_8)))
+                .POST(HttpRequest.BodyPublishers.ofString("data=" + URLEncoder.encode(query(box), StandardCharsets.UTF_8)))
                 .build();
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200)
             throw new IOException("Overpass ตอบ " + response.statusCode());
         return parse(response.body());
+    }
+
+    /** คำสั่ง Overpass: ถนนที่มอเตอร์ไซค์วิ่งได้ในกรอบ */
+    static String query(Bounds box) {
+        return String.format(Locale.ROOT,
+                "[out:json][timeout:25];way[\"highway\"~\"^(%s)$\"]%s(%.6f,%.6f,%.6f,%.6f);(._;>;);out body;",
+                String.join("|", DRIVABLE), MOTORCYCLE_ALLOWED, box.south(), box.west(), box.north(), box.east());
     }
 
     /** แปลงผล Overpass (node ก่อน แล้ว way) เป็นกราฟ — แยกออกมาให้ test ได้โดยไม่ต้องต่อเน็ต */

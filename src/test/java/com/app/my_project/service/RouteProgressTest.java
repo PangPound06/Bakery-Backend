@@ -27,11 +27,4 @@ class RouteProgressTest {
     void remaining_fromStart() {
         assertThat(RouteProgress.remainingMeters(route, a)).isCloseTo(RouteProgress.length(route), offset(1.0));
     }
-
-    @Test
-    @DisplayName("ETA ใช้ความเร็วจาก ORS ถ้ามี ไม่งั้น 25 กม./ชม.")
-    void eta() {
-        assertThat(RouteProgress.etaSeconds(1000, 2000.0, 100.0)).isCloseTo(50, offset(0.01));
-        assertThat(RouteProgress.etaSeconds(25_000, null, null)).isCloseTo(3600, offset(0.01));
-    }
 }

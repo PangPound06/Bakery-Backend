@@ -40,7 +40,7 @@ class DeliveryServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new DeliveryService(orders, orderService, branches, tracking, planner);
+        service = new DeliveryService(orders, orderService, branches, tracking, planner, new RiderSpeed(tracking));
     }
 
     private OrderEntity order(String status, String fulfillment) {
@@ -142,7 +142,7 @@ class DeliveryServiceTest {
         when(tracking.findById(7L)).thenReturn(Optional.empty());
         when(planner.plan(any(), any())).thenReturn(new RoutePlanner.Plan(
                 List.of(new GeoPoint(13.76, 100.50), home), RoutePlanner.Source.STRAIGHT, 1100,
-                Optional.empty(), Optional.empty()));
+                Optional.empty()));
         when(tracking.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }
 
@@ -194,6 +194,41 @@ class DeliveryServiceTest {
         assertThat(t.getRouteDistanceM()).isEqualTo(RouteProgress.length(path));
         assertThat(t.getAstarDistanceM()).isBetween(1_100.0, 1_120.0).isLessThan(t.getRouteDistanceM());
         assertThat(t.rider()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("ไรเดอร์ออกนอกเส้นทาง: เส้นใหม่เริ่มที่ไรเดอร์ แทนเส้นเดิม แต่ผลเทียบครั้งแรกคงเดิม")
+    void saveAstar_reroute() {
+        DeliveryTrackingEntity t = shippingFromShop();
+        when(tracking.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        service.saveAstar(7L, List.of(shop, new GeoPoint(13.755, 100.50), home), 321);
+        Double planned = t.getRouteDistanceM();
+        GeoPoint rider = new GeoPoint(13.756, 100.51);
+        t.moveRider(rider, java.time.LocalDateTime.now());
+        List<GeoPoint> fresh = List.of(rider, new GeoPoint(13.75, 100.51), home);
+
+        DeliveryService.Result r = service.saveAstar(7L, fresh, 50);
+
+        assertThat(r.view().route()).isEqualTo(fresh);
+        assertThat(t.getAstarNodes()).isEqualTo(321);
+        assertThat(t.getRouteDistanceM()).isEqualTo(planned);
+        assertThat(r.view().remainingMeters()).isEqualTo(RouteProgress.length(fresh));
+    }
+
+    @Test
+    @DisplayName("เวลาถึงคิดจากความเร็วเฉลี่ยของการส่งจริง และบอกหน้าเว็บด้วยว่าใช้ความเร็วเท่าไร")
+    void eta_usesMeasuredSpeed() {
+        shippingFromShop();
+        when(tracking.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        java.time.LocalDateTime start = java.time.LocalDateTime.now().minusDays(1);
+        when(tracking.findTripsCompletedSince(any())).thenReturn(java.util.Collections.nCopies(5,
+                new com.app.my_project.common.DeliveredTrip(10_000.0, start, start.plusMinutes(30)))); // 20 กม./ชม.
+
+        var view = service.saveAstar(7L, List.of(shop, new GeoPoint(13.755, 100.50), home), 321).view();
+
+        assertThat(view.speedMeasured()).isTrue();
+        assertThat(view.speedMps()).isEqualTo(10_000.0 / 1_800);
+        assertThat(view.etaSeconds()).isEqualTo(view.remainingMeters() / view.speedMps());
     }
 
     @Test

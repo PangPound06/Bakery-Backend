@@ -9,7 +9,9 @@ import com.app.my_project.common.GeoPoint;
  *
  * @param branchId        สาขาที่รับผิดชอบ order (null = ไม่ระบุ)
  * @param remainingMeters ระยะที่เหลือตามเส้นทาง (นับจากไรเดอร์ ถ้ายังไม่มีตำแหน่งนับจากร้าน)
- * @param astarNodes      จำนวน node ที่ A* เปิดดู — แสดงในส่วนเปรียบเทียบอัลกอริทึม
+ * @param speedMps        ความเร็วที่ใช้คิดเวลาถึง (เมตร/วินาที) — หน้าเว็บใช้ค่าเดียวกันกับเส้น OSRM
+ * @param speedMeasured   true = เฉลี่ยจากการส่งจริง, false = ค่าประมาณ
+ * @param astarNodes      จำนวน node ที่ A* เปิดดู — แสดงในส่วน "เส้นทางนี้คำนวณอย่างไร"
  */
 public record DeliveryView(
         Long orderId,
@@ -29,10 +31,10 @@ public record DeliveryView(
         Double routeMeters,
         Double remainingMeters,
         Double etaSeconds,
+        Double speedMps,
+        Boolean speedMeasured,
         Double astarMeters,
         Integer astarNodes,
-        Double orsMeters,
-        Double orsSeconds,
         LocalDateTime startedAt,
         LocalDateTime completedAt) {
 }

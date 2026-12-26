@@ -2,11 +2,10 @@ package com.app.my_project.service;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import com.app.my_project.common.GeoPoint;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** แปลงผลจาก Overpass / OpenRouteService โดยไม่ต้องต่อเน็ต */
+/** คำสั่งและการแปลงผลของ Overpass โดยไม่ต้องต่อเน็ต */
 class RouteSourcesParseTest {
 
     @Test
@@ -30,16 +29,13 @@ class RouteSourcesParseTest {
     }
 
     @Test
-    @DisplayName("ORS: พิกัด GeoJSON [lng,lat] กลับเป็น lat,lng + ระยะ/เวลา")
-    void ors_parse() {
-        String json = """
-                {"features":[{"properties":{"summary":{"distance":1234.5,"duration":300}},
-                  "geometry":{"coordinates":[[100.50,13.75],[100.51,13.76]]}}]}""";
+    @DisplayName("Overpass: ไม่ขอทางด่วนและถนนที่ห้ามมอเตอร์ไซค์ (ไรเดอร์ใช้มอเตอร์ไซค์)")
+    void overpass_query_motorcycleOnly() {
+        String query = OverpassClient.query(new OverpassClient.Bounds(13.7, 100.4, 13.8, 100.5));
 
-        OrsClient.OrsRoute r = OrsClient.parse(json).orElseThrow();
-
-        assertThat(r.path()).containsExactly(new GeoPoint(13.75, 100.50), new GeoPoint(13.76, 100.51));
-        assertThat(r.meters()).isEqualTo(1234.5);
-        assertThat(r.seconds()).isEqualTo(300);
+        assertThat(query)
+                .doesNotContain("motorway")
+                .contains("[\"motorcycle\"!=\"no\"][\"motorroad\"!=\"yes\"]")
+                .contains("(13.700000,100.400000,13.800000,100.500000)");
     }
 }

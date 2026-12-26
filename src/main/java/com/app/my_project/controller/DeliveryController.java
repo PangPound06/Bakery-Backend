@@ -151,10 +151,10 @@ public class DeliveryController {
         m.put("routeMeters", v.routeMeters());
         m.put("remainingMeters", v.remainingMeters());
         m.put("etaSeconds", v.etaSeconds());
+        m.put("speedMps", v.speedMps());
+        m.put("speedMeasured", v.speedMeasured());
         m.put("astarMeters", v.astarMeters());
         m.put("astarNodes", v.astarNodes());
-        m.put("orsMeters", v.orsMeters());
-        m.put("orsSeconds", v.orsSeconds());
         m.put("startedAt", iso(v.startedAt()));
         m.put("completedAt", iso(v.completedAt()));
         return m;
