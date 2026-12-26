@@ -4,6 +4,7 @@ import com.app.my_project.common.CartMode;
 import com.app.my_project.common.CheckoutMethod;
 import com.app.my_project.common.CurrentUser;
 import com.app.my_project.common.Fulfillment;
+import com.app.my_project.common.GeoPoint;
 import com.app.my_project.entity.DineInOrderEntity;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.StoreBranchEntity;
@@ -55,6 +56,8 @@ public class CheckoutController {
 
     private static final Logger log = LoggerFactory.getLogger(CheckoutController.class);
 
+    private static final String BAD_PIN = "ตำแหน่งจัดส่งต้องอยู่ในประเทศไทย กรุณาปักหมุดใหม่";
+
     private final CurrentUser currentUser;
     private final OrderRepository orderRepository;
     private final OrderService orderService;
@@ -72,6 +75,7 @@ public class CheckoutController {
     private final DineInBillService dineInBillService;
     private final BranchPicker branchPicker;
     private final StockService stockService;
+    private final ReverseGeocoder reverseGeocoder;
 
     public CheckoutController(CurrentUser currentUser,
             OrderRepository orderRepository,
@@ -89,7 +93,8 @@ public class CheckoutController {
             OrderCodeService orderCodeService,
             DineInBillService dineInBillService,
             BranchPicker branchPicker,
-            StockService stockService) {
+            StockService stockService,
+            ReverseGeocoder reverseGeocoder) {
         this.currentUser = currentUser;
         this.orderRepository = orderRepository;
         this.orderService = orderService;
@@ -107,6 +112,7 @@ public class CheckoutController {
         this.dineInBillService = dineInBillService;
         this.branchPicker = branchPicker;
         this.stockService = stockService;
+        this.reverseGeocoder = reverseGeocoder;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -166,6 +172,53 @@ public class CheckoutController {
                 "asapAvailable", receiveSlotService.asapAvailable(),
                 "slots", slots,
                 "branches", branches));
+    }
+
+    /**
+     * หมุดนี้จะส่งจากสาขาไหน ห่างเท่าไร — body: { lat, lng } (POST เพราะพิกัดบ้านไม่ควรอยู่ใน URL/log)
+     *
+     * แค่บอกล่วงหน้า ไม่จองของ — POST /intent เลือกสาขาใหม่ด้วยกติกาเดียวกันตอนเริ่มจ่าย
+     */
+    @PostMapping("/delivery-branch")
+    public ResponseEntity<?> deliveryBranch(@RequestBody Map<String, Object> body,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        String email = resolveEmail(auth);
+        if (email == null)
+            return unauthorized();
+        GeoPoint pin = pinOf(body);
+        if (pin == null)
+            return badRequest(BAD_PIN);
+
+        BranchPicker.DeliveryQuote quote = branchPicker.quote(pin, cartNeeds(email));
+        Map<String, Object> m = new HashMap<>();
+        m.put("success", true);
+        m.put("status", quote.status().name());
+        m.put("branchName", quote.branch() == null ? null : quote.branch().getName());
+        m.put("km", quote.km());
+        m.put("maxKm", branchPicker.maxKm());
+        m.put("missing", quote.missing());
+        return ResponseEntity.ok(m);
+    }
+
+    /** ที่อยู่ของหมุด ไว้เติมช่องที่อยู่จัดส่งให้ — body: { lat, lng } · address = null คือหาไม่ได้ ให้ลูกค้าพิมพ์เอง */
+    @PostMapping("/pin-address")
+    public ResponseEntity<?> pinAddress(@RequestBody Map<String, Object> body,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        if (resolveEmail(auth) == null)
+            return unauthorized();
+        GeoPoint pin = pinOf(body);
+        if (pin == null)
+            return badRequest(BAD_PIN);
+        Map<String, Object> m = new HashMap<>();
+        m.put("success", true);
+        m.put("address", reverseGeocoder.addressAt(pin).orElse(null));
+        return ResponseEntity.ok(m);
+    }
+
+    /** null = ไม่มีพิกัด หรืออยู่นอกประเทศไทย */
+    private static GeoPoint pinOf(Map<String, Object> body) {
+        GeoPoint pin = GeoPoint.ofNullable(asDouble(body.get("lat")), asDouble(body.get("lng")));
+        return pin != null && pin.insideThailand() ? pin : null;
     }
 
     // ═════════════════════════════════════════════════════════════════

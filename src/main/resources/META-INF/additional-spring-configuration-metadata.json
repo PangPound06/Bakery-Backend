@@ -12,6 +12,8 @@
     { "name": "stripe.webhook-secret", "type": "java.lang.String", "description": "Signing secret (whsec_...) of the Stripe webhook endpoint." },
     { "name": "stripe.currency", "type": "java.lang.String", "description": "Currency for PaymentIntents.", "defaultValue": "thb" },
     { "name": "promptpay.id", "type": "java.lang.String", "description": "Shop PromptPay ID (10-digit mobile, 13-digit citizen/tax ID or 15-digit e-wallet) for POS and admin-confirmed transfers." },
-    { "name": "promptpay.account-name", "type": "java.lang.String", "description": "Account name shown to customers next to the transfer QR. Optional." }
+    { "name": "promptpay.account-name", "type": "java.lang.String", "description": "Account name shown to customers next to the transfer QR. Optional." },
+    { "name": "delivery.max-km", "type": "java.lang.Integer", "description": "Maximum straight-line delivery distance from a branch in km.", "defaultValue": 35 },
+    { "name": "geocode.url", "type": "java.lang.String", "description": "Nominatim-compatible reverse geocoding endpoint. Blank disables address autofill." }
   ]
 }
