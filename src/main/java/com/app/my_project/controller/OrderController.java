@@ -5,6 +5,7 @@ import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.OrderItemEntity;
 import com.app.my_project.entity.StoreSettingEntity;
 import com.app.my_project.repository.OrderItemRepository;
+import com.app.my_project.service.OrderBranchService;
 import com.app.my_project.service.OrderItemService;
 import com.app.my_project.service.OrderService;
 import com.app.my_project.service.OrderStatsService;
@@ -13,6 +14,7 @@ import com.app.my_project.service.PaymentStateService;
 import com.app.my_project.service.RefundService;
 import com.app.my_project.service.StripeService;
 import com.app.my_project.service.StockService;
+import com.app.my_project.service.StoreBranchService;
 import com.app.my_project.service.StoreSettingService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.data.domain.Page;
@@ -41,10 +43,11 @@ import java.util.*;
  * - GET /search/{orderCode}             (สาธารณะ — หน้าค้นหาคำสั่งซื้อด้วยเลข ORD)
  * - GET /my-dine-in                     (ลูกค้า)
  * - GET /stats/top-products             (สาธารณะ)
- * - PUT /{id}/status, GET /all, PUT /backfill-ordcode,
+ * - PUT /{id}/status, PUT /{id}/branch, GET /all, PUT /backfill-ordcode,
  *   POST /{id}/transfer/confirm, POST /{id}/transfer/reject,
  *   POST|PATCH|DELETE /{orderId}/items…  (แอดมิน)
  *
+ * พนักงานประจำสาขาแตะ order ของสาขาอื่นไม่ได้ (OrderBranchService)
  * CORS ตั้งที่ SecurityConfig ที่เดียว
  */
 @RestController
@@ -61,6 +64,8 @@ public class OrderController {
     private final RefundService refundService;
     private final PaymentStateService paymentStateService;
     private final PaymentReconciler paymentReconciler;
+    private final OrderBranchService orderBranches;
+    private final StoreBranchService storeBranches;
 
     public OrderController(OrderService orderService,
             OrderItemService orderItemService,
@@ -71,7 +76,9 @@ public class OrderController {
             StoreSettingService storeSettingService,
             RefundService refundService,
             PaymentStateService paymentStateService,
-            PaymentReconciler paymentReconciler) {
+            PaymentReconciler paymentReconciler,
+            OrderBranchService orderBranches,
+            StoreBranchService storeBranches) {
         this.orderService = orderService;
         this.orderItemService = orderItemService;
         this.orderStatsService = orderStatsService;
@@ -82,6 +89,8 @@ public class OrderController {
         this.refundService = refundService;
         this.paymentStateService = paymentStateService;
         this.paymentReconciler = paymentReconciler;
+        this.orderBranches = orderBranches;
+        this.storeBranches = storeBranches;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -147,6 +156,8 @@ public class OrderController {
             }
 
             OrderEntity saved = orderService.createOrder(email, req);
+            if (admin)
+                orderBranches.assignCreatorBranch(auth, saved.getId());
             return ResponseEntity.ok(Map.of(
                     "success", true,
                     "orderId", saved.getId(),
@@ -221,7 +232,7 @@ public class OrderController {
             @RequestHeader(value = "Authorization", required = false) String auth,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        if (!currentUser.isAdminOrOwner(auth, email))
+        if (!currentUser.isAdminOrOwner(auth, email) || isRestrictedStaffViewing(auth, email))
             return forbidden();
         return ResponseEntity.ok(
                 pageEnvelope(orderService.getByEmail(email, parsePageable(page, size))));
@@ -235,6 +246,8 @@ public class OrderController {
                 .filter(o -> currentUser.isAdminOrOwner(auth, o.getEmail()));
         if (opt.isEmpty())
             return ResponseEntity.notFound().build();
+        if (orderBranches.isOtherBranch(auth, opt.get()))
+            return otherBranch();
         return ResponseEntity.ok(detailResponse(opt.get(), true));
     }
 
@@ -242,7 +255,8 @@ public class OrderController {
     public ResponseEntity<?> getAll(@RequestHeader(value = "Authorization", required = false) String auth,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        if (!currentUser.isAdmin(auth))
+        // รายการนี้รวมทุกสาขา — พนักงานประจำสาขาใช้ /api/orders/admin/page แทน
+        if (!currentUser.isAdmin(auth) || orderBranches.restrictedTo(auth).isPresent())
             return forbidden();
 
         return ResponseEntity.ok(
@@ -256,9 +270,10 @@ public class OrderController {
         if (opt.isEmpty())
             return ResponseEntity.notFound().build();
 
-        // ใครรู้เลข ORD ก็ดูสถานะได้ แต่ข้อมูลติดต่อกับสลิปให้เห็นเฉพาะเจ้าของและแอดมิน
+        // ใครรู้เลข ORD ก็ดูสถานะได้ แต่ข้อมูลติดต่อกับสลิปให้เห็นเฉพาะเจ้าของและแอดมิน (ของสาขานั้น)
         OrderEntity order = opt.get();
-        boolean privileged = currentUser.isAdminOrOwner(auth, order.getEmail());
+        boolean privileged = currentUser.isAdminOrOwner(auth, order.getEmail())
+                && !orderBranches.isOtherBranch(auth, order);
         return ResponseEntity.ok(detailResponse(order, privileged));
     }
 
@@ -291,6 +306,8 @@ public class OrderController {
             @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!currentUser.isAdmin(auth))
             return forbidden();
+        if (orderBranches.isOtherBranch(auth, id))
+            return otherBranch();
 
         String orderStatus = asString(body.get("orderStatus"));
         String paymentStatus = asString(body.get("paymentStatus"));
@@ -306,6 +323,28 @@ public class OrderController {
         };
     }
 
+    /** ย้ายไปให้สาขาอื่นทำ — body: { branchId } */
+    @PutMapping("/{id}/branch")
+    public ResponseEntity<?> moveBranch(@PathVariable Long id,
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        if (!currentUser.isAdmin(auth))
+            return forbidden();
+        if (orderBranches.isOtherBranch(auth, id))
+            return otherBranch();
+
+        return switch (orderBranches.move(id, asLong(body.get("branchId")))) {
+            case OK -> ResponseEntity.ok(Map.of("success", true));
+            case NOT_FOUND -> ResponseEntity.notFound().build();
+            case NOT_DELIVERY -> ResponseEntity.badRequest()
+                    .body(Map.of("error", "ย้ายสาขาได้เฉพาะออเดอร์จัดส่ง (มารับที่ร้าน ลูกค้าเป็นคนเลือกสาขาเอง)"));
+            case BRANCH_UNAVAILABLE -> ResponseEntity.badRequest()
+                    .body(Map.of("error", "สาขานี้ปิดใช้งานหรือถูกลบไปแล้ว"));
+            case LOCKED -> ResponseEntity.status(409)
+                    .body(Map.of("error", "ย้ายได้เฉพาะออเดอร์ที่ชำระเงินแล้วและยังไม่ออกส่ง"));
+        };
+    }
+
     @PutMapping("/{id}/cancel")
     public ResponseEntity<?> cancelOrder(@PathVariable Long id,
             @RequestHeader(value = "Authorization", required = false) String auth) {
@@ -313,6 +352,9 @@ public class OrderController {
                 .filter(o -> currentUser.isAdminOrOwner(auth, o.getEmail()));
         if (opt.isEmpty())
             return ResponseEntity.notFound().build();
+
+        if (orderBranches.isOtherBranch(auth, opt.get()))
+            return otherBranch();
 
         // ยังรอจ่ายอยู่ → ปิด QR/ฟอร์มบัตรก่อน ไม่งั้นลูกค้ายังจ่ายเข้ามาได้หลังยกเลิก
         // ไม่ได้เงิน = ไม่เก็บแถว คืน stock แล้วลบทิ้ง
@@ -346,6 +388,8 @@ public class OrderController {
         Optional<String> admin = currentUser.adminEmail(auth);
         if (admin.isEmpty())
             return forbidden();
+        if (orderBranches.isOtherBranch(auth, id))
+            return otherBranch();
         return transferResponse(paymentStateService.confirmTransfer(id, admin.get()));
     }
 
@@ -356,6 +400,8 @@ public class OrderController {
         Optional<String> admin = currentUser.adminEmail(auth);
         if (admin.isEmpty())
             return forbidden();
+        if (orderBranches.isOtherBranch(auth, id))
+            return otherBranch();
         String reason = body == null ? null : asString(body.get("reason"));
         return transferResponse(paymentStateService.rejectTransfer(id, reason, admin.get()));
     }
@@ -400,6 +446,8 @@ public class OrderController {
             @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!currentUser.isAdmin(auth))
             return forbidden();
+        if (orderBranches.isOtherBranch(auth, orderId))
+            return otherBranch();
 
         OrderItemService.AddItemRequest req = new OrderItemService.AddItemRequest(
                 asLong(body.get("productId")),
@@ -420,6 +468,8 @@ public class OrderController {
             @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!currentUser.isAdmin(auth))
             return forbidden();
+        if (orderBranches.isOtherBranch(auth, orderId))
+            return otherBranch();
 
         int qty = asInt(body.get("quantity")); // ✅ frontend ส่ง "quantity"
         OrderItemService.UpdateQtyResult result = orderItemService.updateQuantity(orderId, itemId, qty);
@@ -432,6 +482,8 @@ public class OrderController {
             @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!currentUser.isAdmin(auth))
             return forbidden();
+        if (orderBranches.isOtherBranch(auth, orderId))
+            return otherBranch();
 
         OrderItemService.RemoveItemResult result = orderItemService.removeItem(orderId, itemId);
         return mapRemoveResult(result);
@@ -487,6 +539,8 @@ public class OrderController {
         List<Map<String, Object>> items = loadItems(order.getId());
         Map<String, Object> orderMap = orderToMap(order, items);
         orderMap.put("refundedAmount", refundedBaht(order.getId()));
+        orderMap.put("branchId", order.getBranchId()); // null = ไม่ระบุสาขา
+        orderMap.put("branchName", StoreBranchService.displayName(storeBranches.names(), order.getBranchId()));
         if (!includeContact) {
             orderMap.put("email", null);
             orderMap.put("receiverPhone", maskPhone(order.getReceiverPhone()));
@@ -503,6 +557,16 @@ public class OrderController {
 
     private ResponseEntity<Map<String, String>> forbidden() {
         return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
+    }
+
+    private ResponseEntity<Map<String, String>> otherBranch() {
+        return ResponseEntity.status(403).body(Map.of("error", "คำสั่งซื้อนี้เป็นของสาขาอื่น"));
+    }
+
+    /** ประวัติของลูกค้าคนหนึ่งรวมทุกสาขา — พนักงานประจำสาขาดูได้แค่ของอีเมลตัวเอง */
+    private boolean isRestrictedStaffViewing(String auth, String email) {
+        return orderBranches.restrictedTo(auth).isPresent()
+                && currentUser.adminEmail(auth).filter(email::equalsIgnoreCase).isEmpty();
     }
 
     private ResponseEntity<Map<String, String>> unauthorized() {

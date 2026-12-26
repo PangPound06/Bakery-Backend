@@ -14,6 +14,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.OrderItemEntity;
 import com.app.my_project.repository.OrderItemRepository;
@@ -25,7 +26,7 @@ import jakarta.persistence.criteria.Predicate;
  * รองรับหน้า Manage Orders + Report แบบ scale ได้:
  *  - pagedSearch: ดึง orders ทีละหน้า + filter ที่ฝั่ง DB (ไม่ดึงทั้งตาราง)
  *  - itemsByOrderIds: ดึง items ของทั้งหน้าใน query เดียว (กัน N+1)
- *  - summary: รวมยอด KPI / นับสถานะ / ยอดขายรายวัน ด้วย SQL aggregation
+ *  - summary: รวมยอด KPI / นับสถานะ / ยอดขายรายวัน / ยอดขายแยกสาขา ด้วย SQL aggregation
  *             (คืนแค่ตัวเลขสรุป ไม่ส่งแถวดิบ → เร็วแม้ข้อมูลหลักล้าน)
  */
 @Service
@@ -34,13 +35,16 @@ public class OrderReportService {
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final StoreBranchService branches;
 
     public OrderReportService(OrderRepository orderRepository,
             OrderItemRepository orderItemRepository,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate,
+            StoreBranchService branches) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.jdbcTemplate = jdbcTemplate;
+        this.branches = branches;
     }
 
     // ── filter object ────────────────────────────────────────
@@ -50,6 +54,7 @@ public class OrderReportService {
         public String search; // ordCode / email / receiverName
         public LocalDateTime from;
         public LocalDateTime to;
+        public OrderBranchFilter branch = OrderBranchFilter.ALL;
     }
 
     /** ดึง orders ทีละหน้า ตาม filter (เรียงใหม่สุดก่อน) */
@@ -114,6 +119,16 @@ public class OrderReportService {
             if (f.to != null)
                 ps.add(cb.lessThanOrEqualTo(root.get("createdAt"), f.to));
 
+            if (!OrderBranchFilter.ALL.equals(f.branch)) {
+                Predicate unassigned = cb.isNull(root.get("branchId"));
+                if (f.branch.branchId() == null) {
+                    ps.add(unassigned);
+                } else {
+                    Predicate own = cb.equal(root.get("branchId"), f.branch.branchId());
+                    ps.add(f.branch.unassigned() ? cb.or(own, unassigned) : own);
+                }
+            }
+
             return cb.and(ps.toArray(new Predicate[0]));
         };
     }
@@ -140,9 +155,9 @@ public class OrderReportService {
         return result;
     }
 
-    /** สรุป KPI + นับสถานะ + ยอดขายรายวัน ด้วย SQL aggregation */
-    public Map<String, Object> summary(LocalDateTime from, LocalDateTime to) {
-        // ─ where clause สำหรับช่วงวันที่ ─
+    /** สรุป KPI + นับสถานะ + ยอดขายรายวัน + ยอดขายแยกสาขา ด้วย SQL aggregation (เฉพาะสาขาที่ขอ) */
+    public Map<String, Object> summary(LocalDateTime from, LocalDateTime to, OrderBranchFilter branch) {
+        // ─ where clause สำหรับช่วงวันที่ + สาขา ─
         StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
         if (from != null) {
@@ -153,6 +168,8 @@ public class OrderReportService {
             where.append(" AND created_at <= ? ");
             args.add(java.sql.Timestamp.valueOf(to));
         }
+        where.append(branch.sql("branch_id"));
+        args.addAll(branch.sqlArgs());
         Object[] a = args.toArray();
 
         // สถานะที่นับเป็น "ยอดขายจริง" — ตรงกับ validOrders ฝั่ง frontend
@@ -201,6 +218,24 @@ public class OrderReportService {
                     salesDaily.add(m);
                 });
 
+        // ยอดขายแยกสาขา — เฉพาะ validOrders (branchId null = ไม่ระบุสาขา เช่น บิลทานที่ร้าน)
+        Map<Long, String> branchNames = branches.names();
+        List<Map<String, Object>> branchSales = new ArrayList<>();
+        jdbcTemplate.queryForList(
+                "SELECT branch_id, COALESCE(SUM(total),0) AS revenue, COUNT(*) AS orders " +
+                        "FROM tb_orders" + where + " AND order_status IN " + validStatuses +
+                        " GROUP BY branch_id ORDER BY revenue DESC",
+                a)
+                .forEach(row -> {
+                    Long branchId = row.get("branch_id") == null ? null : ((Number) row.get("branch_id")).longValue();
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("branchId", branchId);
+                    m.put("branchName", StoreBranchService.displayName(branchNames, branchId));
+                    m.put("revenue", ((Number) row.get("revenue")).doubleValue());
+                    m.put("orders", ((Number) row.get("orders")).longValue());
+                    branchSales.add(m);
+                });
+
         // นับตามช่องทาง (สำหรับแท็บใน Manage Orders)
         Map<String, Long> channelCounts = new HashMap<>();
         Map<String, Object> ch = jdbcTemplate.queryForMap(
@@ -230,6 +265,7 @@ public class OrderReportService {
         result.put("statusCounts", statusCounts);
         result.put("channelCounts", channelCounts);
         result.put("salesDaily", salesDaily);
+        result.put("branchSales", branchSales);
         return result;
     }
 

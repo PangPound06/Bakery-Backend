@@ -2,6 +2,7 @@ package com.app.my_project.service;
 
 import com.app.my_project.common.Fulfillment;
 import com.app.my_project.common.GeoPoint;
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.dto.response.DeliveryView;
 import com.app.my_project.entity.DeliveryTrackingEntity;
 import com.app.my_project.entity.OrderEntity;
@@ -13,8 +14,8 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -59,13 +60,15 @@ public class DeliveryService {
         this.planner = planner;
     }
 
-    /** งานของไรเดอร์: order จัดส่งที่จ่ายแล้ว รอออกส่งหรือกำลังส่ง */
-    public List<DeliveryView> jobs() {
+    /** งานของไรเดอร์ในสาขาที่ขอ: order จัดส่งที่จ่ายแล้ว รอออกส่งหรือกำลังส่ง */
+    public List<DeliveryView> jobs(OrderBranchFilter branch) {
+        Map<Long, String> names = branches.names();
         Set<String> statuses = Set.of("confirmed", "preparing", SHIPPING);
         return orders.findByOrderTypeAndPaymentStatusAndOrderStatusInOrderByCreatedAtAsc(
                         "online", PaymentStateService.PAID, statuses).stream()
                 .filter(DeliveryService::isDelivery)
-                .map(o -> view(o, tracking.findById(o.getId()).orElse(null)))
+                .filter(o -> branch.matches(o.getBranchId()))
+                .map(o -> view(o, tracking.findById(o.getId()).orElse(null), names))
                 .toList();
     }
 
@@ -155,9 +158,14 @@ public class DeliveryService {
             return existing;
 
         GeoPoint destination = destinationOf(order);
-        Optional<StoreBranchEntity> branch = originBranch(destination);
+        Optional<StoreBranchEntity> branch = originBranch(order, destination);
         if (branch.isEmpty())
             return Optional.empty(); // ยังไม่มีสาขาที่ตั้งพิกัดไว้ — ไม่มีจุดเริ่มต้น จึงยังติดตามไม่ได้
+
+        if (order.getBranchId() == null) { // order ก่อนมีระบบสาขา — บันทึกไว้ให้รายงานแยกสาขาได้
+            order.setBranchId(branch.get().getId());
+            orders.assignBranch(order.getId(), order.getBranchId());
+        }
 
         GeoPoint origin = new GeoPoint(branch.get().getLatitude(), branch.get().getLongitude());
         DeliveryTrackingEntity row = new DeliveryTrackingEntity(order.getId(), branch.get().getId(), origin,
@@ -169,12 +177,12 @@ public class DeliveryService {
         return Optional.of(tracking.save(row));
     }
 
-    /** สาขาที่ใกล้ลูกค้าที่สุด (ที่มีพิกัด) — ไม่มีหมุดลูกค้า = สาขาแรกที่มีพิกัด */
-    private Optional<StoreBranchEntity> originBranch(GeoPoint destination) {
-        return branches.listActive().stream()
+    /** ออกจากสาขาที่รับผิดชอบ order — ไม่ระบุ/ถูกลบ/ไม่มีพิกัด ใช้สาขาที่ใกล้ลูกค้าที่สุด */
+    private Optional<StoreBranchEntity> originBranch(OrderEntity order, GeoPoint destination) {
+        return Optional.ofNullable(order.getBranchId())
+                .flatMap(branches::findById)
                 .filter(b -> b.getLatitude() != null && b.getLongitude() != null)
-                .min(Comparator.comparingDouble(b -> destination == null ? 0
-                        : destination.distanceTo(new GeoPoint(b.getLatitude(), b.getLongitude()))));
+                .or(() -> branches.nearestTo(destination));
     }
 
     private static GeoPoint destinationOf(OrderEntity o) {
@@ -182,11 +190,16 @@ public class DeliveryService {
     }
 
     private DeliveryView view(OrderEntity order, DeliveryTrackingEntity t) {
+        return view(order, t, branches.names());
+    }
+
+    private DeliveryView view(OrderEntity order, DeliveryTrackingEntity t, Map<Long, String> branchNames) {
         GeoPoint destination = destinationOf(order);
+        String branchName = StoreBranchService.displayName(branchNames, order.getBranchId());
         if (t == null)
             return new DeliveryView(order.getId(), order.getOrdCode(), order.getOrderStatus(), order.getReceiverName(),
-                    order.getReceiverAddress(), destination, null, null, null, null, null, null, null, null, null,
-                    null, null, null, null, null, null);
+                    order.getReceiverAddress(), order.getBranchId(), branchName, destination, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null);
 
         List<GeoPoint> route = fromJson(t.getRouteJson());
         GeoPoint from = t.rider() != null ? t.rider() : t.origin();
@@ -194,12 +207,11 @@ public class DeliveryService {
                 : t.isCompleted() ? 0.0 : RouteProgress.remainingMeters(route, from);
         Double eta = remaining == null ? null
                 : RouteProgress.etaSeconds(remaining, t.getOrsDistanceM(), t.getOrsDurationS());
-        String originName = t.getOriginBranchId() == null ? null
-                : branches.findById(t.getOriginBranchId()).map(StoreBranchEntity::getName).orElse(null);
+        String originName = t.getOriginBranchId() == null ? null : branchNames.get(t.getOriginBranchId());
 
         return new DeliveryView(order.getId(), order.getOrdCode(), order.getOrderStatus(), order.getReceiverName(),
-                order.getReceiverAddress(), destination, t.origin(), originName, t.rider(), t.getRiderUpdatedAt(),
-                route, t.getRouteSource(), t.getRouteDistanceM(), remaining, eta, t.getAstarDistanceM(),
+                order.getReceiverAddress(), order.getBranchId(), branchName, destination, t.origin(), originName,
+                t.rider(), t.getRiderUpdatedAt(), route, t.getRouteSource(), t.getRouteDistanceM(), remaining, eta, t.getAstarDistanceM(),
                 t.getAstarNodes(), t.getOrsDistanceM(), t.getOrsDurationS(), t.getStartedAt(), t.getCompletedAt());
     }
 

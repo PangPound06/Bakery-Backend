@@ -1,5 +1,6 @@
 package com.app.my_project.service;
 
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.OrderItemEntity;
 import com.app.my_project.repository.OrderItemRepository;
@@ -40,6 +41,8 @@ class OrderReportServiceTest {
     private OrderItemRepository orderItemRepository;
     @Mock
     private JdbcTemplate jdbcTemplate;
+    @Mock
+    private StoreBranchService branches;
 
     @InjectMocks
     private OrderReportService service;
@@ -196,6 +199,11 @@ class OrderReportServiceTest {
             when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
                     .thenAnswer(inv -> {
                         String sql = inv.getArgument(0);
+                        if (sql.contains("GROUP BY branch_id")) {
+                            return List.of(
+                                    Map.<String, Object>of("branch_id", 3L, "revenue", 6000.0, "orders", 9L),
+                                    Map.<String, Object>of("revenue", 2000.0, "orders", 6L)); // ไม่ระบุสาขา
+                        }
                         if (sql.contains("GROUP BY day")) {
                             return List.of(Map.<String, Object>of("day", "2026-05-30",
                                     "revenue", 5000.0, "orders", 10L));
@@ -210,8 +218,14 @@ class OrderReportServiceTest {
                             "total", 19L, "pos", 3L, "dinein", 5L,
                             "online", 11L, "alacarte", 4L, "buffet", 1L));
 
-            Map<String, Object> r = service.summary(from, to);
+            when(branches.names()).thenReturn(Map.of(3L, "สาขาสยาม"));
 
+            Map<String, Object> r = service.summary(from, to, OrderBranchFilter.ALL);
+
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> branchSales = (List<Map<String, Object>>) r.get("branchSales");
+            assertThat(branchSales).extracting(m -> m.get("branchName")).containsExactly("สาขาสยาม", null);
+            assertThat(branchSales).extracting(m -> m.get("revenue")).containsExactly(6000.0, 2000.0);
             assertThat(r.get("totalRevenue")).isEqualTo(8000.0);
             assertThat(r.get("validOrderCount")).isEqualTo(15L);
             assertThat(r.get("totalOrderCount")).isEqualTo(19L);
@@ -256,7 +270,7 @@ class OrderReportServiceTest {
                             "total", 0L, "pos", 0L, "dinein", 0L,
                             "online", 0L, "alacarte", 0L, "buffet", 0L));
 
-            Map<String, Object> r = service.summary(from, to);
+            Map<String, Object> r = service.summary(from, to, OrderBranchFilter.ALL);
 
             assertThat(r.get("avgOrderValue")).isEqualTo(0L);
             assertThat(r.get("totalRevenue")).isEqualTo(0.0);

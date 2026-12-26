@@ -254,6 +254,7 @@ public class CheckoutController {
         order.setFulfillment(receive.fulfillment().value());
         order.setReceiveAt(receive.receiveAt());
         order.setPickupBranchId(receive.branchId());
+        order.setBranchId(storeBranchService.responsibleFor(receive.branchId(), receive.destination()));
         order.setDeliveryLat(receive.destination() == null ? null : receive.destination().lat());
         order.setDeliveryLng(receive.destination() == null ? null : receive.destination().lng());
         return orderRepository.save(order);

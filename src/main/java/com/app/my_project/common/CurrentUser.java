@@ -38,12 +38,16 @@ public class CurrentUser {
         return id == null ? Optional.empty() : userRepository.findById(id).map(UserEntity::getEmail);
     }
 
-    /** email ของแอดมินที่ยังมีตัวตนอยู่ — ว่างถ้าไม่ใช่แอดมิน หรือ token ค้างของแอดมินที่ถูกลบไปแล้ว */
-    public Optional<String> adminEmail(String authHeader) {
+    /** แอดมินที่ยังมีตัวตนอยู่ — ว่างถ้าไม่ใช่แอดมิน หรือ token ค้างของแอดมินที่ถูกลบไปแล้ว */
+    public Optional<AdminEntity> admin(String authHeader) {
         if (!jwtService.isAdmin(authHeader))
             return Optional.empty();
         Long id = jwtService.getUserIdFromHeader(authHeader);
-        return id == null ? Optional.empty() : adminRepository.findById(id).map(AdminEntity::getEmail);
+        return id == null ? Optional.empty() : adminRepository.findById(id);
+    }
+
+    public Optional<String> adminEmail(String authHeader) {
+        return admin(authHeader).map(AdminEntity::getEmail);
     }
 
     public boolean isAdmin(String authHeader) {

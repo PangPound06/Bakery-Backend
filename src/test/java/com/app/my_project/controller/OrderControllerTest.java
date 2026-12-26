@@ -51,6 +51,10 @@ class OrderControllerTest {
     private PaymentStateService paymentStateService;
     @Mock
     private PaymentReconciler paymentReconciler;
+    @Mock
+    private OrderBranchService orderBranches;
+    @Mock
+    private StoreBranchService storeBranches;
 
     @InjectMocks
     private OrderController controller;

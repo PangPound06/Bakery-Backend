@@ -3,6 +3,7 @@ package com.app.my_project.controller;
 import com.app.my_project.common.CurrentUser;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.service.DeliveryService;
+import com.app.my_project.service.OrderBranchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,12 +25,13 @@ class DeliveryControllerTest {
 
     @Mock private DeliveryService delivery;
     @Mock private CurrentUser currentUser;
+    @Mock private OrderBranchService orderBranches;
 
     private DeliveryController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new DeliveryController(delivery, currentUser);
+        controller = new DeliveryController(delivery, currentUser, orderBranches);
     }
 
     @Test
@@ -53,6 +55,17 @@ class DeliveryControllerTest {
         assertThat(controller.location("Bearer customer", 7L, Map.of("lat", 13.7, "lng", 100.5)).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(controller.complete("Bearer customer", 7L).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verifyNoInteractions(delivery);
+    }
+
+    @Test
+    @DisplayName("งานของสาขาอื่น → 403 ไม่แตะการจัดส่ง")
+    void riderEndpoints_otherBranch_forbidden() {
+        when(currentUser.isAdmin("Bearer rider")).thenReturn(true);
+        when(orderBranches.isOtherBranch("Bearer rider", 7L)).thenReturn(true);
+
+        assertThat(controller.start("Bearer rider", 7L).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(controller.complete("Bearer rider", 7L).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         verifyNoInteractions(delivery);
     }
 }

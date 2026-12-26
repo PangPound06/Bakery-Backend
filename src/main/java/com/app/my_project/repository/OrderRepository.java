@@ -3,6 +3,10 @@ package com.app.my_project.repository;
 import com.app.my_project.entity.OrderEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import java.time.LocalDateTime;
@@ -45,4 +49,19 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long>, JpaSp
     boolean existsByPaymentIdAndIdNot(String paymentId, Long id);
 
     void deleteByEmail(String email);
+
+    // ── สาขา: แก้คอลัมน์เดียว ไม่เซฟทั้งแถว — กันทับสถานะการจ่ายเงินที่ webhook เพิ่งเขียน ──
+
+    @Transactional
+    @Modifying
+    @Query("update OrderEntity o set o.branchId = :branchId where o.id = :id")
+    int assignBranch(@Param("id") Long id, @Param("branchId") Long branchId);
+
+    /** ย้ายสาขาเฉพาะตอนที่ยังอยู่ในสถานะที่ย้ายได้ — คืน 0 ถ้าสถานะเปลี่ยนไปแล้ว */
+    @Transactional
+    @Modifying
+    @Query("update OrderEntity o set o.branchId = :branchId "
+            + "where o.id = :id and o.paymentStatus = :paymentStatus and o.orderStatus in :statuses")
+    int moveBranch(@Param("id") Long id, @Param("branchId") Long branchId,
+            @Param("paymentStatus") String paymentStatus, @Param("statuses") Collection<String> statuses);
 }

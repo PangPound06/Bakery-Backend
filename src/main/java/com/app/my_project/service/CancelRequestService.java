@@ -1,5 +1,6 @@
 package com.app.my_project.service;
 
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.OrderItemEntity;
 import com.app.my_project.repository.OrderItemRepository;
@@ -305,14 +306,25 @@ public class CancelRequestService {
     // อ่านข้อมูล
     // ═════════════════════════════════════════════════════════════════
 
-    public List<Map<String, Object>> listByStatus(String status) {
-        String sql = "SELECT r.*, o.ord_code, o.total AS order_total " +
-                "FROM tb_cancel_requests r JOIN tb_orders o ON o.id = r.order_id " +
-                (status == null || status.isBlank() ? "" : "WHERE r.status = ? ") +
-                "ORDER BY r.created_at DESC";
-        return (status == null || status.isBlank())
-                ? jdbcTemplate.queryForList(sql)
-                : jdbcTemplate.queryForList(sql, status);
+    /** คำขอในสาขาที่ขอ — status ว่าง = ทุกสถานะ */
+    public List<Map<String, Object>> listByStatus(String status, OrderBranchFilter branch) {
+        boolean anyStatus = status == null || status.isBlank();
+        List<Object> args = new ArrayList<>();
+        if (!anyStatus)
+            args.add(status);
+        args.addAll(branch.sqlArgs());
+        return jdbcTemplate.queryForList(
+                "SELECT r.*, o.ord_code, o.total AS order_total " +
+                        "FROM tb_cancel_requests r JOIN tb_orders o ON o.id = r.order_id WHERE 1=1 " +
+                        (anyStatus ? "" : "AND r.status = ? ") + branch.sql("o.branch_id") +
+                        "ORDER BY r.created_at DESC",
+                args.toArray());
+    }
+
+    /** order ของคำขอนี้ — ว่างถ้าไม่มีคำขอ */
+    public Optional<Long> orderIdOf(Long requestId) {
+        return jdbcTemplate.queryForList("SELECT order_id FROM tb_cancel_requests WHERE id = ?", Long.class, requestId)
+                .stream().findFirst();
     }
 
     public List<Map<String, Object>> listByEmail(String email) {

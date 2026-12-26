@@ -1,6 +1,7 @@
 package com.app.my_project.service;
 
 import com.app.my_project.common.GeoPoint;
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.entity.DeliveryTrackingEntity;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.StoreBranchEntity;
@@ -15,6 +16,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,7 +24,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
-/** กติกาการจัดส่ง: เฉพาะ order จัดส่งที่พร้อมส่ง · เปลี่ยนสถานะผ่าน OrderService · ออกจากสาขาที่ใกล้ลูกค้าที่สุด */
+/** กติกาการจัดส่ง: เฉพาะ order จัดส่งที่พร้อมส่ง · เปลี่ยนสถานะผ่าน OrderService · ออกจากสาขาที่รับผิดชอบ order */
 @ExtendWith(MockitoExtension.class)
 class DeliveryServiceTest {
 
@@ -51,7 +53,7 @@ class DeliveryServiceTest {
         o.setOrderStatus(status);
         o.setDeliveryLat(home.lat());
         o.setDeliveryLng(home.lng());
-        when(orders.findById(7L)).thenReturn(Optional.of(o));
+        lenient().when(orders.findById(7L)).thenReturn(Optional.of(o));
         return o;
     }
 
@@ -91,26 +93,63 @@ class DeliveryServiceTest {
     }
 
     @Test
-    @DisplayName("เริ่มส่ง: สถานะเป็น shipping ผ่าน OrderService + ออกจากสาขาที่ใกล้ลูกค้าที่สุด")
-    void start_nearestBranch() {
-        order("preparing", "delivery");
-        when(orderService.updateDeliveryStatus(7L, "shipping")).thenReturn(OrderService.UpdateStatusResult.SUCCESS);
-        when(tracking.findById(7L)).thenReturn(Optional.empty());
-        StoreBranchEntity near = branch(1, 13.76, 100.50);
-        StoreBranchEntity far = branch(2, 12.93, 100.88);
-        when(branches.listActive()).thenReturn(List.of(far, near));
-        when(planner.plan(any(), any())).thenReturn(new RoutePlanner.Plan(
-                List.of(new GeoPoint(13.76, 100.50), home), RoutePlanner.Source.STRAIGHT, 1100,
-                Optional.empty(), Optional.empty()));
-        when(tracking.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    @DisplayName("เริ่มส่ง: สถานะเป็น shipping ผ่าน OrderService + ออกจากสาขาที่รับผิดชอบ order แม้ไม่ใช่สาขาที่ใกล้ที่สุด")
+    void start_fromOrderBranch() {
+        order("preparing", "delivery").setBranchId(2L);
+        stubStart();
+        when(branches.findById(2L)).thenReturn(Optional.of(branch(2, 12.93, 100.88)));
 
         DeliveryService.Result r = service.start(7L);
 
         assertThat(r.outcome()).isEqualTo(DeliveryService.Outcome.OK);
+        assertThat(savedTracking().getOriginBranchId()).isEqualTo(2L);
+        assertThat(r.view().orderStatus()).isEqualTo("shipping");
+        verify(branches, never()).nearestTo(any());
+        verify(orders, never()).assignBranch(anyLong(), anyLong());
+    }
+
+    @Test
+    @DisplayName("order เก่าที่ไม่ระบุสาขา → ออกจากสาขาที่ใกล้ที่สุด และบันทึกสาขาไว้กับ order")
+    void start_legacyOrder_nearestBranchRecorded() {
+        order("preparing", "delivery");
+        stubStart();
+        when(branches.nearestTo(home)).thenReturn(Optional.of(branch(1, 13.76, 100.50)));
+
+        service.start(7L);
+
+        assertThat(savedTracking().getOriginBranchId()).isEqualTo(1L);
+        verify(orders).assignBranch(7L, 1L);
+    }
+
+    @Test
+    @DisplayName("งานจัดส่ง: เห็นเฉพาะสาขาที่ขอ")
+    void jobs_filteredByBranch() {
+        OrderEntity mine = order("preparing", "delivery");
+        mine.setBranchId(1L);
+        OrderEntity other = order("preparing", "delivery");
+        other.setBranchId(2L);
+        when(orders.findByOrderTypeAndPaymentStatusAndOrderStatusInOrderByCreatedAtAsc(any(), any(), any()))
+                .thenReturn(List.of(mine, other));
+        when(branches.names()).thenReturn(Map.of(1L, "สาขาสยาม"));
+
+        assertThat(service.jobs(OrderBranchFilter.only(1L))).singleElement()
+                .satisfies(v -> assertThat(v.branchName()).isEqualTo("สาขาสยาม"));
+        assertThat(service.jobs(OrderBranchFilter.ALL)).hasSize(2);
+    }
+
+    private void stubStart() {
+        when(orderService.updateDeliveryStatus(7L, "shipping")).thenReturn(OrderService.UpdateStatusResult.SUCCESS);
+        when(tracking.findById(7L)).thenReturn(Optional.empty());
+        when(planner.plan(any(), any())).thenReturn(new RoutePlanner.Plan(
+                List.of(new GeoPoint(13.76, 100.50), home), RoutePlanner.Source.STRAIGHT, 1100,
+                Optional.empty(), Optional.empty()));
+        when(tracking.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    private DeliveryTrackingEntity savedTracking() {
         ArgumentCaptor<DeliveryTrackingEntity> saved = ArgumentCaptor.forClass(DeliveryTrackingEntity.class);
         verify(tracking).save(saved.capture());
-        assertThat(saved.getValue().getOriginBranchId()).isEqualTo(1L);
-        assertThat(r.view().orderStatus()).isEqualTo("shipping");
+        return saved.getValue();
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.app.my_project.service;
 
+import com.app.my_project.common.GeoPoint;
 import com.app.my_project.entity.StoreBranchEntity;
 import com.app.my_project.repository.StoreBranchRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -43,6 +44,20 @@ class StoreBranchServiceTest {
         when(repo.findByActiveTrueOrderBySortOrderAscIdAsc()).thenReturn(rows);
 
         assertThat(service.listActive()).hasSize(2).isEqualTo(rows);
+    }
+
+    @Test
+    @DisplayName("สาขาที่รับผิดชอบ: มารับที่ร้าน = สาขาที่เลือก · จัดส่ง = ใกล้หมุดที่สุด · ไม่มีหมุด = สาขาแรก")
+    void responsibleFor() {
+        StoreBranchEntity pattaya = branch(1L, "พัทยา");
+        pattaya.setLatitude(12.93);
+        pattaya.setLongitude(100.88);
+        lenient().when(repo.findByActiveTrueOrderBySortOrderAscIdAsc())
+                .thenReturn(List.of(pattaya, branch(2L, "กรุงเทพ")));
+
+        assertThat(service.responsibleFor(1L, new GeoPoint(13.75, 100.50))).isEqualTo(1L);
+        assertThat(service.responsibleFor(null, new GeoPoint(13.75, 100.50))).isEqualTo(2L);
+        assertThat(service.responsibleFor(null, null)).isEqualTo(1L);
     }
 
     @Test

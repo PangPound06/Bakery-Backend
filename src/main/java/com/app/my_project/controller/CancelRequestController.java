@@ -2,6 +2,7 @@ package com.app.my_project.controller;
 
 import com.app.my_project.common.CurrentUser;
 import com.app.my_project.service.CancelRequestService;
+import com.app.my_project.service.OrderBranchService;
 import com.app.my_project.service.RefundService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,10 +41,13 @@ public class CancelRequestController {
 
     private final CancelRequestService cancelRequestService;
     private final CurrentUser currentUser;
+    private final OrderBranchService orderBranches;
 
-    public CancelRequestController(CancelRequestService cancelRequestService, CurrentUser currentUser) {
+    public CancelRequestController(CancelRequestService cancelRequestService, CurrentUser currentUser,
+            OrderBranchService orderBranches) {
         this.cancelRequestService = cancelRequestService;
         this.currentUser = currentUser;
+        this.orderBranches = orderBranches;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -124,11 +128,11 @@ public class CancelRequestController {
     @GetMapping("/admin/cancel-requests")
     public ResponseEntity<?> list(@RequestParam(required = false) String status,
             @RequestHeader(value = "Authorization", required = false) String auth) {
-        if (!currentUser.isAdmin(auth))
-            return forbidden();
-        return ResponseEntity.ok(Map.of(
-                "success", true,
-                "requests", cancelRequestService.listByStatus(status)));
+        return orderBranches.filterFor(auth, null)
+                .<ResponseEntity<?>>map(scope -> ResponseEntity.ok(Map.of(
+                        "success", true,
+                        "requests", cancelRequestService.listByStatus(status, scope))))
+                .orElseGet(this::forbidden);
     }
 
     @GetMapping("/admin/cancel-requests/{id}/items")
@@ -136,6 +140,8 @@ public class CancelRequestController {
             @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!currentUser.isAdmin(auth))
             return forbidden();
+        if (isOtherBranchRequest(auth, id))
+            return otherBranch();
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "items", cancelRequestService.itemsOf(id)));
@@ -156,6 +162,8 @@ public class CancelRequestController {
         Optional<String> admin = currentUser.adminEmail(auth);
         if (admin.isEmpty())
             return forbidden();
+        if (isOtherBranchRequest(auth, id))
+            return otherBranch();
 
         String adminEmail = admin.get();
         Map<String, Object> b = body == null ? Map.of() : body;
@@ -201,6 +209,8 @@ public class CancelRequestController {
         Optional<String> admin = currentUser.adminEmail(auth);
         if (admin.isEmpty())
             return forbidden();
+        if (orderBranches.isOtherBranch(auth, orderId))
+            return otherBranch();
 
         String adminEmail = admin.get();
         Map<String, Object> b = body == null ? Map.of() : body;
@@ -240,6 +250,8 @@ public class CancelRequestController {
         Optional<String> admin = currentUser.adminEmail(auth);
         if (admin.isEmpty())
             return forbidden();
+        if (isOtherBranchRequest(auth, id))
+            return otherBranch();
 
         String adminEmail = admin.get();
         Map<String, Object> b = body == null ? Map.of() : body;
@@ -264,6 +276,12 @@ public class CancelRequestController {
     // ═════════════════════════════════════════════════════════════════
     // HELPERS
     // ═════════════════════════════════════════════════════════════════
+
+    private boolean isOtherBranchRequest(String auth, Long requestId) {
+        return cancelRequestService.orderIdOf(requestId)
+                .filter(orderId -> orderBranches.isOtherBranch(auth, orderId))
+                .isPresent();
+    }
 
     /** email ของลูกค้าที่ login — ยื่น/ดูคำขอได้เฉพาะของตัวเอง */
     private String resolveEmail(String authHeader) {
@@ -331,6 +349,10 @@ public class CancelRequestController {
 
     private ResponseEntity<?> forbidden() {
         return ResponseEntity.status(403).body(Map.of("success", false, "error", "ต้องเป็นแอดมินเท่านั้น"));
+    }
+
+    private ResponseEntity<?> otherBranch() {
+        return ResponseEntity.status(403).body(Map.of("success", false, "error", "คำสั่งซื้อนี้เป็นของสาขาอื่น"));
     }
 
     private ResponseEntity<?> bad(String message) {

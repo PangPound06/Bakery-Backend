@@ -21,7 +21,8 @@ import java.time.LocalDateTime;
         @Index(name = "idx_orders_created_at", columnList = "created_at"),
         @Index(name = "idx_orders_order_status", columnList = "order_status"),
         @Index(name = "idx_orders_payment_status", columnList = "payment_status"),
-        @Index(name = "idx_orders_ord_code", columnList = "ordCode")
+        @Index(name = "idx_orders_ord_code", columnList = "ordCode"),
+        @Index(name = "idx_orders_branch_id", columnList = "branch_id")
 })
 public class OrderEntity {
 
@@ -118,6 +119,13 @@ public class OrderEntity {
     @Column(name = "pickup_branch_id")
     private Long pickupBranchId;
 
+    /**
+     * สาขาที่รับผิดชอบ order นี้ (db/2026-12-order-branch.sql) — null = ไม่ระบุสาขา (บิลทานที่ร้าน / order เก่า)
+     * มารับที่ร้าน = สาขาที่เลือก · จัดส่ง = สาขาที่ใกล้หมุดที่สุดตอนสั่ง (ย้ายได้) · POS = สาขาของพนักงานที่ขาย
+     */
+    @Column(name = "branch_id")
+    private Long branchId;
+
     // ═══ ปลายทางจัดส่ง — ลูกค้าปักหมุดตอนสั่งซื้อ (db/2026-12-delivery-tracking.sql) · order เก่า/รับที่ร้าน = null ═══
     @Column(name = "delivery_lat")
     private Double deliveryLat;
@@ -134,6 +142,9 @@ public class OrderEntity {
 
     public Long getPickupBranchId() { return pickupBranchId; }
     public void setPickupBranchId(Long pickupBranchId) { this.pickupBranchId = pickupBranchId; }
+
+    public Long getBranchId() { return branchId; }
+    public void setBranchId(Long branchId) { this.branchId = branchId; }
 
     public Double getDeliveryLat() { return deliveryLat; }
     public void setDeliveryLat(Double deliveryLat) { this.deliveryLat = deliveryLat; }

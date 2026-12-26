@@ -5,6 +5,7 @@ import com.app.my_project.common.CurrentUser;
 import com.app.my_project.common.GeoPoint;
 import com.app.my_project.dto.response.DeliveryView;
 import com.app.my_project.service.DeliveryService;
+import com.app.my_project.service.OrderBranchService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -22,6 +23,7 @@ import java.util.function.Supplier;
  *
  * ลูกค้า:  GET  /api/delivery/track/{ordCode}             — เฉพาะเจ้าของ order (หรือแอดมิน)
  * ไรเดอร์: GET  /api/admin/delivery/jobs                   — /api/admin/** เป็นแอดมินเท่านั้น (SecurityConfig)
+ *          (พนักงานประจำสาขาเห็นและทำงานได้เฉพาะสาขาตัวเอง — ข้อ 15)
  *          POST /api/admin/delivery/{orderId}/start
  *          POST /api/admin/delivery/{orderId}/location     { lat, lng }
  *          POST /api/admin/delivery/{orderId}/complete
@@ -32,10 +34,12 @@ public class DeliveryController {
 
     private final DeliveryService delivery;
     private final CurrentUser currentUser;
+    private final OrderBranchService orderBranches;
 
-    public DeliveryController(DeliveryService delivery, CurrentUser currentUser) {
+    public DeliveryController(DeliveryService delivery, CurrentUser currentUser, OrderBranchService orderBranches) {
         this.delivery = delivery;
         this.currentUser = currentUser;
+        this.orderBranches = orderBranches;
     }
 
     @GetMapping("/delivery/track/{ordCode}")
@@ -51,36 +55,45 @@ public class DeliveryController {
     }
 
     @GetMapping("/admin/delivery/jobs")
-    public ResponseEntity<Map<String, Object>> jobs(@RequestHeader(value = "Authorization", required = false) String auth) {
-        return asAdmin(auth, () -> {
-            List<Map<String, Object>> items = delivery.jobs().stream().map(DeliveryController::toJson).toList();
-            return ApiResponse.ok(Map.of("jobs", items));
-        });
+    public ResponseEntity<Map<String, Object>> jobs(
+            @RequestHeader(value = "Authorization", required = false) String auth,
+            @RequestParam(required = false) String branch) {
+        return orderBranches.filterFor(auth, branch)
+                .map(filter -> {
+                    List<Map<String, Object>> items = delivery.jobs(filter).stream().map(DeliveryController::toJson).toList();
+                    return ApiResponse.ok(Map.of("jobs", items));
+                })
+                .orElseGet(ApiResponse::forbidden);
     }
 
     @PostMapping("/admin/delivery/{orderId}/start")
     public ResponseEntity<Map<String, Object>> start(
             @RequestHeader(value = "Authorization", required = false) String auth, @PathVariable Long orderId) {
-        return asAdmin(auth, () -> respond(delivery.start(orderId)));
+        return forOrder(auth, orderId, () -> respond(delivery.start(orderId)));
     }
 
     @PostMapping("/admin/delivery/{orderId}/location")
     public ResponseEntity<Map<String, Object>> location(
             @RequestHeader(value = "Authorization", required = false) String auth,
             @PathVariable Long orderId, @RequestBody Map<String, Object> body) {
-        return asAdmin(auth, () -> respond(delivery.updateLocation(orderId,
+        return forOrder(auth, orderId, () -> respond(delivery.updateLocation(orderId,
                 GeoPoint.ofNullable(number(body.get("lat")), number(body.get("lng"))))));
     }
 
     @PostMapping("/admin/delivery/{orderId}/complete")
     public ResponseEntity<Map<String, Object>> complete(
             @RequestHeader(value = "Authorization", required = false) String auth, @PathVariable Long orderId) {
-        return asAdmin(auth, () -> respond(delivery.complete(orderId)));
+        return forOrder(auth, orderId, () -> respond(delivery.complete(orderId)));
     }
 
-    /** ชั้นที่สองต่อจาก SecurityConfig — แอดมินที่ยังมีตัวตนอยู่เท่านั้น */
-    private ResponseEntity<Map<String, Object>> asAdmin(String auth, Supplier<ResponseEntity<Map<String, Object>>> handler) {
-        return currentUser.isAdmin(auth) ? handler.get() : ApiResponse.forbidden();
+    /** ชั้นที่สองต่อจาก SecurityConfig — แอดมินที่ยังมีตัวตนอยู่ และ order ไม่ใช่ของสาขาอื่น */
+    private ResponseEntity<Map<String, Object>> forOrder(String auth, Long orderId,
+            Supplier<ResponseEntity<Map<String, Object>>> handler) {
+        if (!currentUser.isAdmin(auth))
+            return ApiResponse.forbidden();
+        if (orderBranches.isOtherBranch(auth, orderId))
+            return ApiResponse.error(HttpStatus.FORBIDDEN, "คำสั่งซื้อนี้เป็นของสาขาอื่น");
+        return handler.get();
     }
 
     private static ResponseEntity<Map<String, Object>> respond(DeliveryService.Result r) {
@@ -108,6 +121,8 @@ public class DeliveryController {
         m.put("orderStatus", v.orderStatus());
         m.put("receiverName", v.receiverName());
         m.put("receiverAddress", v.receiverAddress());
+        m.put("branchId", v.branchId());
+        m.put("branchName", v.branchName());
         m.put("destination", point(v.destination()));
         m.put("origin", point(v.origin()));
         m.put("originName", v.originName());
