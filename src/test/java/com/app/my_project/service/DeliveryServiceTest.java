@@ -168,6 +168,58 @@ class DeliveryServiceTest {
         verify(orders, never()).findById(anyLong());
     }
 
+    private final GeoPoint shop = new GeoPoint(13.76, 100.50);
+
+    private DeliveryTrackingEntity shippingFromShop() {
+        order("shipping", "delivery");
+        DeliveryTrackingEntity t = new DeliveryTrackingEntity(7L, 1L, shop, java.time.LocalDateTime.now());
+        t.moveRider(new GeoPoint(13.758, 100.50), java.time.LocalDateTime.now());
+        when(tracking.findById(7L)).thenReturn(Optional.of(t));
+        return t;
+    }
+
+    @Test
+    @DisplayName("A* จากเครื่องไรเดอร์: เก็บเส้น + คิดระยะเองที่ server และไม่ทับตำแหน่งไรเดอร์")
+    void saveAstar() {
+        DeliveryTrackingEntity t = shippingFromShop();
+        when(tracking.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        List<GeoPoint> path = List.of(shop, new GeoPoint(13.76, 100.501), new GeoPoint(13.75, 100.501), home);
+
+        DeliveryService.Result r = service.saveAstar(7L, path, 321);
+
+        assertThat(r.outcome()).isEqualTo(DeliveryService.Outcome.OK);
+        assertThat(r.view().routeSource()).isEqualTo("astar");
+        assertThat(r.view().route()).isEqualTo(path);
+        assertThat(t.getAstarNodes()).isEqualTo(321);
+        assertThat(t.getRouteDistanceM()).isEqualTo(RouteProgress.length(path));
+        assertThat(t.getAstarDistanceM()).isBetween(1_100.0, 1_120.0).isLessThan(t.getRouteDistanceM());
+        assertThat(t.rider()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("A* จากเครื่องไรเดอร์: ไม่ใช่เส้นจากร้านถึงบ้านของ order นี้ → ไม่เก็บ")
+    void saveAstar_wrongEnds() {
+        shippingFromShop();
+        GeoPoint middle = new GeoPoint(13.755, 100.50);
+        GeoPoint elsewhere = new GeoPoint(13.90, 100.60);
+
+        for (List<GeoPoint> bad : List.of(List.<GeoPoint>of(), List.of(shop, home), List.of(shop, middle, elsewhere),
+                List.of(elsewhere, middle, home), List.of(shop, new GeoPoint(0, 0), home)))
+            assertThat(service.saveAstar(7L, bad, 10).outcome()).isEqualTo(DeliveryService.Outcome.INVALID_ROUTE);
+        assertThat(service.saveAstar(7L, List.of(shop, middle, home), 0).outcome())
+                .isEqualTo(DeliveryService.Outcome.INVALID_ROUTE);
+        verify(tracking, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("A* ของ order ที่ไม่ได้กำลังส่ง → ไม่เก็บ")
+    void saveAstar_notShipping() {
+        order("delivered", "delivery");
+        assertThat(service.saveAstar(7L, List.of(shop, home, home), 5).outcome())
+                .isEqualTo(DeliveryService.Outcome.NOT_SHIPPING);
+        verify(tracking, never()).save(any());
+    }
+
     @Test
     @DisplayName("ส่งสำเร็จ: เปลี่ยนเป็น delivered ผ่าน OrderService")
     void complete() {

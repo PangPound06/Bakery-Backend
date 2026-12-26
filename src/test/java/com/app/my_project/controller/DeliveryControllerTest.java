@@ -1,6 +1,7 @@
 package com.app.my_project.controller;
 
 import com.app.my_project.common.CurrentUser;
+import com.app.my_project.common.GeoPoint;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.service.DeliveryService;
 import com.app.my_project.service.OrderBranchService;
@@ -12,6 +13,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -54,8 +56,20 @@ class DeliveryControllerTest {
         assertThat(controller.start("Bearer customer", 7L).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(controller.location("Bearer customer", 7L, Map.of("lat", 13.7, "lng", 100.5)).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(controller.route("Bearer customer", 7L, new DeliveryController.AstarRoute(List.of(), 1)).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(controller.complete("Bearer customer", 7L).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         verifyNoInteractions(delivery);
+    }
+
+    @Test
+    @DisplayName("เส้นทาง A*: แปลงเป็นพิกัด · จุดผิดรูปแม้จุดเดียว = ใช้ทั้งเส้นไม่ได้")
+    void astarRoute_points() {
+        assertThat(new DeliveryController.AstarRoute(List.of(new double[] { 13.7, 100.5 }), 1).points())
+                .containsExactly(new GeoPoint(13.7, 100.5));
+        assertThat(new DeliveryController.AstarRoute(List.of(new double[] { 13.7, 100.5 }, new double[] { 1 }), 1).points())
+                .isEmpty();
+        assertThat(new DeliveryController.AstarRoute(null, 1).points()).isEmpty();
     }
 
     @Test

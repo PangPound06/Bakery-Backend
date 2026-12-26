@@ -26,6 +26,7 @@ import java.util.function.Supplier;
  *          (พนักงานประจำสาขาเห็นและทำงานได้เฉพาะสาขาตัวเอง — ข้อ 15)
  *          POST /api/admin/delivery/{orderId}/start
  *          POST /api/admin/delivery/{orderId}/location     { lat, lng }
+ *          POST /api/admin/delivery/{orderId}/route        { path: [[lat, lng], ...], nodes } ผล A* จากเครื่องไรเดอร์
  *          POST /api/admin/delivery/{orderId}/complete
  */
 @RestController
@@ -80,6 +81,22 @@ public class DeliveryController {
                 GeoPoint.ofNullable(number(body.get("lat")), number(body.get("lng"))))));
     }
 
+    @PostMapping("/admin/delivery/{orderId}/route")
+    public ResponseEntity<Map<String, Object>> route(
+            @RequestHeader(value = "Authorization", required = false) String auth,
+            @PathVariable Long orderId, @RequestBody AstarRoute body) {
+        return forOrder(auth, orderId, () -> respond(delivery.saveAstar(orderId, body.points(), body.nodes())));
+    }
+
+    /** พิกัดที่ผิดรูปทำให้ทั้งเส้นใช้ไม่ได้ (คืนรายการว่าง → เส้นทางไม่ถูกต้อง) */
+    record AstarRoute(List<double[]> path, int nodes) {
+        List<GeoPoint> points() {
+            if (path == null || path.stream().anyMatch(p -> p == null || p.length != 2))
+                return List.of();
+            return path.stream().map(p -> new GeoPoint(p[0], p[1])).toList();
+        }
+    }
+
     @PostMapping("/admin/delivery/{orderId}/complete")
     public ResponseEntity<Map<String, Object>> complete(
             @RequestHeader(value = "Authorization", required = false) String auth, @PathVariable Long orderId) {
@@ -105,6 +122,7 @@ public class DeliveryController {
             case NOT_SHIPPING -> ApiResponse.error(HttpStatus.CONFLICT, "คำสั่งซื้อนี้ไม่ได้อยู่ระหว่างจัดส่ง");
             case PAYMENT_REQUIRED -> ApiResponse.error(HttpStatus.CONFLICT, "คำสั่งซื้อนี้ยังไม่ได้ชำระเงิน");
             case INVALID_LOCATION -> ApiResponse.badRequest("ตำแหน่งไม่ถูกต้อง");
+            case INVALID_ROUTE -> ApiResponse.badRequest("เส้นทางไม่ถูกต้อง");
         };
     }
 

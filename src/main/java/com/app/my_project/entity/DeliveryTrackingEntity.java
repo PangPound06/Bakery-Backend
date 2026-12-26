@@ -87,6 +87,15 @@ public class DeliveryTrackingEntity {
         this.orsDurationS = plan.ors().map(OrsClient.OrsRoute::seconds).orElse(null);
     }
 
+    /** ผล A* ที่คำนวณในเครื่องไรเดอร์ (ตอน server ดึงข้อมูลถนนไม่ได้) — ผล ORS เดิมเก็บไว้เทียบ */
+    public void applyAstar(String routeJson, double routeMeters, double roadMeters, int nodes) {
+        this.routeJson = routeJson;
+        this.routeSource = RoutePlanner.Source.ASTAR.name().toLowerCase(Locale.ROOT);
+        this.routeDistanceM = routeMeters;
+        this.astarDistanceM = roadMeters;
+        this.astarNodes = nodes;
+    }
+
     public void moveRider(GeoPoint at, LocalDateTime when) {
         this.riderLat = at.lat();
         this.riderLng = at.lng();

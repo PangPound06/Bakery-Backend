@@ -36,9 +36,13 @@ public class DeliveryService {
     /** สถานะที่พร้อมออกส่ง */
     static final Set<String> READY = Set.of("confirmed", "preparing");
 
+    /** เส้นทาง A* จากเครื่องไรเดอร์: จำนวนจุดสูงสุด และปลายเส้นห่างจากร้าน/บ้านได้ไม่เกินนี้ */
+    static final int MAX_ROUTE_POINTS = 5_000;
+    static final double END_TOLERANCE_M = 50;
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    public enum Outcome { OK, NOT_FOUND, NOT_DELIVERY, NOT_READY, NOT_SHIPPING, PAYMENT_REQUIRED, INVALID_LOCATION }
+    public enum Outcome { OK, NOT_FOUND, NOT_DELIVERY, NOT_READY, NOT_SHIPPING, PAYMENT_REQUIRED, INVALID_LOCATION, INVALID_ROUTE }
 
     /** view มีค่าเมื่อ outcome = OK */
     public record Result(Outcome outcome, DeliveryView view) {
@@ -91,8 +95,11 @@ public class DeliveryService {
         return new Result(Outcome.OK, view(order, ensureTracking(order).orElse(null)));
     }
 
-    /** ตำแหน่งล่าสุดจากมือถือไรเดอร์ — รับเฉพาะ order ที่กำลังส่ง */
-    public Result updateLocation(Long orderId, GeoPoint at) {
+    /**
+     * ตำแหน่งล่าสุดจากมือถือไรเดอร์ — รับเฉพาะ order ที่กำลังส่ง
+     * synchronized: เซฟทั้งแถว จึงห้ามซ้อนกับ {@link #saveAstar} (เส้นทางหรือตำแหน่งจะถูกทับด้วยค่าเก่า)
+     */
+    public synchronized Result updateLocation(Long orderId, GeoPoint at) {
         if (at == null || !at.insideThailand())
             return Result.of(Outcome.INVALID_LOCATION);
         Optional<OrderEntity> found = orders.findById(orderId);
@@ -108,6 +115,38 @@ public class DeliveryService {
             tracking.save(t);
         });
         return new Result(Outcome.OK, view(order, row.orElse(null)));
+    }
+
+    /**
+     * เส้นทาง A* จากเครื่องไรเดอร์ (my-app/lib/delivery/astar.ts) — ใช้เมื่อ server ดึงข้อมูลถนนมาคำนวณเองไม่ได้
+     *
+     * ระยะทางคิดใหม่จากเส้นที่ส่งมา ไม่รับตัวเลขจากหน้าเว็บ · เส้นต้องเริ่มที่สาขาและจบที่หมุดลูกค้าของ order นี้
+     *
+     * @param path  ร้าน → จุดบนถนน → บ้านลูกค้า
+     * @param nodes จำนวน node ที่ A* เปิดดู
+     */
+    public synchronized Result saveAstar(Long orderId, List<GeoPoint> path, int nodes) {
+        Optional<OrderEntity> found = orders.findById(orderId);
+        if (found.isEmpty())
+            return Result.of(Outcome.NOT_FOUND);
+        OrderEntity order = found.get();
+        Optional<DeliveryTrackingEntity> row = tracking.findById(orderId);
+        if (!SHIPPING.equals(order.getOrderStatus()) || row.isEmpty())
+            return Result.of(Outcome.NOT_SHIPPING);
+        DeliveryTrackingEntity t = row.get();
+        if (nodes < 1 || !connects(path, t.origin(), destinationOf(order)))
+            return Result.of(Outcome.INVALID_ROUTE);
+
+        t.applyAstar(toJson(path), RouteProgress.length(path),
+                RouteProgress.length(path.subList(1, path.size() - 1)), nodes);
+        return new Result(Outcome.OK, view(order, tracking.save(t)));
+    }
+
+    private static boolean connects(List<GeoPoint> path, GeoPoint origin, GeoPoint destination) {
+        return destination != null && path.size() >= 3 && path.size() <= MAX_ROUTE_POINTS
+                && path.stream().allMatch(GeoPoint::insideThailand)
+                && path.getFirst().distanceTo(origin) <= END_TOLERANCE_M
+                && path.getLast().distanceTo(destination) <= END_TOLERANCE_M;
     }
 
     /** ไรเดอร์กดส่งสำเร็จ */
