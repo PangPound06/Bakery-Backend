@@ -69,7 +69,7 @@ public class RoutePlanner {
             Thread.currentThread().interrupt();
             return Optional.empty();
         } catch (Exception e) {
-            log.warn("A*: ดึงข้อมูลถนนไม่สำเร็จ ใช้แหล่งสำรอง — {}", e.getMessage());
+            log.warn("A*: ดึงข้อมูลถนนไม่สำเร็จ ใช้แหล่งสำรอง — {}", e.toString());
             return Optional.empty();
         }
     }
@@ -81,7 +81,7 @@ public class RoutePlanner {
             Thread.currentThread().interrupt();
             return Optional.empty();
         } catch (Exception e) {
-            log.warn("OpenRouteService ไม่สำเร็จ — {}", e.getMessage());
+            log.warn("OpenRouteService ไม่สำเร็จ — {}", e.toString());
             return Optional.empty();
         }
     }
