@@ -72,7 +72,7 @@ class PaymentStateServiceDiscardTest {
 
             assertThat(service.discardUnpaid(1L, "ลูกค้ายกเลิกเอง")).isTrue();
 
-            verify(stockService).batchIncreaseStock(argThat(list -> list.size() == 1));
+            verify(stockService).batchIncreaseStock(any(), argThat(list -> list.size() == 1));
             verify(orderItemRepository).deleteByOrderId(1L);
             verify(orderRepository).delete(o);
         }
@@ -139,7 +139,7 @@ class PaymentStateServiceDiscardTest {
         void nothingOpen_returnsNull() {
             when(orderRepository.findByEmailAndPaymentStatus(EMAIL, PaymentStateService.AWAITING)).thenReturn(List.of());
 
-            assertThat(service.prepareForNewIntent(EMAIL, Set.of(), cart, 55, 50, 105)).isNull();
+            assertThat(service.prepareForNewIntent(EMAIL, Set.of(), cart, 55, 50, 105, 3L)).isNull();
         }
 
         @Test
@@ -151,13 +151,13 @@ class PaymentStateServiceDiscardTest {
             when(orderRepository.findByEmailAndPaymentStatus(EMAIL, PaymentStateService.AWAITING))
                     .thenReturn(List.of(stale, fresh));
 
-            OrderEntity kept = service.prepareForNewIntent(EMAIL, Set.of(), cart, 55, 50, 105);
+            OrderEntity kept = service.prepareForNewIntent(EMAIL, Set.of(), cart, 55, 50, 105, 3L);
 
             assertThat(kept).isSameAs(fresh);
             assertThat(kept.getTotal()).isEqualTo(105);
             verify(orderRepository).delete(stale);
             verify(orderRepository, never()).delete(fresh);
-            verify(stockService).decreaseStock(10L, 1);
+            verify(stockService).decreaseStock(3L, 10L, 1);
         }
 
         @Test
@@ -168,7 +168,7 @@ class PaymentStateServiceDiscardTest {
             when(orderRepository.findByEmailAndPaymentStatus(EMAIL, PaymentStateService.AWAITING))
                     .thenReturn(List.of(locked, bill));
 
-            assertThat(service.prepareForNewIntent(EMAIL, Set.of(30L), cart, 55, 50, 105)).isNull();
+            assertThat(service.prepareForNewIntent(EMAIL, Set.of(30L), cart, 55, 50, 105, 3L)).isNull();
             verify(orderRepository, never()).delete(any(OrderEntity.class));
         }
     }

@@ -131,6 +131,7 @@ public class DineInBillService {
     private final OrderCodeGenerator codeGenerator;
     private final OrderCodeService orderCodeService;
     private final ProductQuantityHelper qtyHelper;
+    private final StoreBranchService branches;
     private final Clock clock;
 
     public DineInBillService(DineInOrderRepository dineInOrderRepository,
@@ -145,6 +146,7 @@ public class DineInBillService {
             OrderCodeGenerator codeGenerator,
             OrderCodeService orderCodeService,
             ProductQuantityHelper qtyHelper,
+            StoreBranchService branches,
             Clock clock) {
         this.dineInOrderRepository = dineInOrderRepository;
         this.dineInOrderItemRepository = dineInOrderItemRepository;
@@ -158,6 +160,7 @@ public class DineInBillService {
         this.codeGenerator = codeGenerator;
         this.orderCodeService = orderCodeService;
         this.qtyHelper = qtyHelper;
+        this.branches = branches;
         this.clock = clock;
     }
 
@@ -168,14 +171,16 @@ public class DineInBillService {
     /**
      * ส่งตะกร้าทานในร้านเข้าครัว → ออเดอร์โต๊ะใหม่ 1 ใบ + ตัด stock + ล้างตะกร้าทานในร้าน
      *
+     * @param requestedBranch สาขาที่ลูกค้านั่ง — ใช้เฉพาะออเดอร์แรกของมื้อ (ย้ายสาขากลางมื้อไม่ได้) · ตัดของจากสาขานี้
      * @param requestedType ประเภทการทานที่ลูกค้าเลือก — ใช้เฉพาะออเดอร์แรกของมื้อ
      *                      ออเดอร์ถัดไปใช้ประเภทของมื้อเสมอ (กันสลับเป็น à la carte เพื่อเลี่ยงเวลาบุฟเฟต์)
      * @param note          หมายเหตุถึงครัว (ไม่บังคับ, ไม่เกิน MAX_NOTE_LENGTH ตัวอักษร)
-     * @throws BillException ไม่ระบุโต๊ะ / หมายเหตุยาวเกิน / บุฟเฟต์หมดเวลาสั่งแล้ว
+     * @throws BillException ไม่ระบุสาขาหรือโต๊ะ / หมายเหตุยาวเกิน / บุฟเฟต์หมดเวลาสั่งแล้ว
      * @throws PricingService.CartValidationException ตะกร้าว่าง / ของหมด / ปิดขาย
      */
     @Transactional
-    public DineInOrderEntity placeTableOrder(String email, String tableNo, DineType requestedType, String note) {
+    public DineInOrderEntity placeTableOrder(String email, Long requestedBranch, String tableNo, DineType requestedType,
+            String note) {
         String table = tableNo == null ? "" : tableNo.trim();
         if (table.isEmpty() || table.length() > MAX_TABLE_NO_LENGTH)
             throw new BillException(HttpStatus.BAD_REQUEST, "กรุณาระบุเลขโต๊ะ");
@@ -187,10 +192,17 @@ public class DineInBillService {
                     + " นาทีแล้ว สั่งอาหารเพิ่มไม่ได้ กรุณาเรียกเก็บเงิน");
         DineType dineType = session.map(DiningSession::dineType).orElse(requestedType);
 
-        PricingService.PricedCart cart = pricingService.priceCart(email, CartMode.DINE_IN);
+        Long branchId = mealBranch(email).orElseGet(() -> {
+            if (!branches.isActive(requestedBranch))
+                throw new BillException(HttpStatus.BAD_REQUEST, "กรุณาเลือกสาขาที่นั่งทาน");
+            return requestedBranch;
+        });
+
+        PricingService.PricedCart cart = pricingService.priceCart(email, CartMode.DINE_IN, branchId);
 
         DineInOrderEntity order = new DineInOrderEntity();
         order.setEmail(email);
+        order.setBranchId(branchId);
         order.setTableNo(table);
         order.setDineType(dineType.value());
         order.setNote(kitchenNote);
@@ -214,7 +226,7 @@ public class DineInBillService {
             item.setImage(line.image());
             dineInOrderItemRepository.save(item);
 
-            stockService.decreaseStock(line.productId(), line.rawQuantity());
+            stockService.decreaseStock(branchId, line.productId(), line.rawQuantity());
         }
 
         cartService.clear(email, CartMode.DINE_IN);
@@ -262,6 +274,7 @@ public class DineInBillService {
 
         String table = served.get(0).getTableNo();
         bill.setEmail(email);
+        bill.setBranchId(served.get(0).getBranchId());
         bill.setSubtotal(total);
         bill.setShipping(0.0);
         bill.setTotal(total);
@@ -332,6 +345,12 @@ public class DineInBillService {
                 .filter(o -> o.getDineType() != null && o.getCreatedAt() != null)
                 .min(Comparator.comparing(DineInOrderEntity::getCreatedAt))
                 .map(o -> DineType.parse(o.getDineType()));
+    }
+
+    /** สาขาของมื้อที่ยังไม่จ่าย — ลูกค้าหนึ่งคนมีมื้อค้างได้มื้อเดียว */
+    private Optional<Long> mealBranch(String email) {
+        return activeTableOrders(email, null).stream()
+                .map(DineInOrderEntity::getBranchId).filter(Objects::nonNull).findFirst();
     }
 
     /** ออเดอร์โต๊ะที่ยังไม่ถูกยกเลิกและยังไม่จ่าย */

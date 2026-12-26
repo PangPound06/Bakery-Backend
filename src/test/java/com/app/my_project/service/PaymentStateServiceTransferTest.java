@@ -177,7 +177,7 @@ class PaymentStateServiceTransferTest {
             assertThat(order.getPaymentStatus()).isEqualTo(PaymentStateService.FAILED);
             assertThat(order.getOrderStatus()).isEqualTo("cancelled");
             assertThat(order.getNote()).contains("ยอดไม่ตรง");
-            verify(stockService).batchIncreaseStock(argThat(list -> list.size() == 1));
+            verify(stockService).batchIncreaseStock(any(), argThat(list -> list.size() == 1));
             verify(orderRepository, never()).delete(any(OrderEntity.class));
         }
 

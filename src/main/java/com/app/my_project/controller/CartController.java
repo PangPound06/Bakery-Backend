@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import com.app.my_project.common.CartMode;
 import com.app.my_project.common.ItemNote;
+import com.app.my_project.common.ProductStock;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.JWTVerifier;
 import com.auth0.jwt.algorithms.Algorithm;
@@ -261,12 +262,13 @@ public class CartController {
                 .body(java.util.Collections.singletonMap("error", "โหมดตะกร้าไม่ถูกต้อง"));
     }
 
-    private Long getProductStock(Connection conn, Long productId) throws SQLException {
-        String sql = "SELECT \"stockQuantity\" FROM tb_products WHERE id = ?";
+    /** จำนวนที่สั่งได้ — branchId = สาขาที่นั่งทาน (null = สั่งออนไลน์) */
+    private Long getProductStock(Connection conn, Long productId, Long branchId) throws SQLException {
+        String sql = "SELECT " + ProductStock.sellableSql(branchId) + " AS stock FROM tb_products p WHERE p.id = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, productId);
             try (ResultSet rs = stmt.executeQuery()) {
-                return rs.next() ? rs.getLong("stockQuantity") : 0L;
+                return rs.next() ? rs.getLong("stock") : 0L;
             }
         }
     }
@@ -274,6 +276,7 @@ public class CartController {
     @PostMapping("/add")
     public ResponseEntity<?> addToCart(@RequestHeader("Authorization") String authHeader,
             @RequestParam(value = "mode", required = false) String modeParam,
+            @RequestParam(required = false) Long branchId,
             @RequestBody AddToCartRequest request) {
         Optional<CartMode> parsedMode = CartMode.parse(modeParam);
         if (parsedMode.isEmpty())
@@ -297,7 +300,7 @@ public class CartController {
                                 "หมายเหตุยาวได้ไม่เกิน " + ItemNote.MAX_LENGTH + " ตัวอักษร"));
 
             int quantityToAdd = request.getQuantity() != null ? request.getQuantity() : 1;
-            Long currentStock = getProductStock(conn, request.getProductId());
+            Long currentStock = getProductStock(conn, request.getProductId(), branchId);
 
             if (currentStock != 9999L) {
                 if (currentStock <= 0)
@@ -404,7 +407,8 @@ public class CartController {
 
     @GetMapping("")
     public ResponseEntity<?> getCart(@RequestHeader("Authorization") String authHeader,
-            @RequestParam(value = "mode", required = false) String modeParam) {
+            @RequestParam(value = "mode", required = false) String modeParam,
+            @RequestParam(required = false) Long branchId) {
         Optional<CartMode> mode = CartMode.parse(modeParam);
         if (mode.isEmpty())
             return invalidMode();
@@ -422,7 +426,7 @@ public class CartController {
             try (PreparedStatement stmt = conn.prepareStatement(
                     "SELECT c.id, c.email, c.product_id, c.product_name, c.quantity, c.price, " +
                             "c.subtotal, c.category, c.image, " +
-                            "p.\"stockQuantity\" as stock, c.selected_option, c.note " +
+                            ProductStock.sellableSql(branchId) + " AS stock, c.selected_option, c.note " +
                             "FROM tb_cart c " +
                             "LEFT JOIN tb_products p ON c.product_id = p.id " +
                             "WHERE c.email = ? AND c.cart_mode = ? ORDER BY c.id DESC")) {
@@ -465,7 +469,8 @@ public class CartController {
 
     @PutMapping("/{cartId}")
     public ResponseEntity<?> updateCart(@RequestHeader("Authorization") String authHeader,
-            @PathVariable Long cartId, @RequestBody UpdateCartRequest request) {
+            @PathVariable Long cartId, @RequestParam(required = false) Long branchId,
+            @RequestBody UpdateCartRequest request) {
         try (Connection conn = getConnection()) {
             String email = getUserEmailFromToken(conn, authHeader.replace("Bearer ", ""));
             if (email == null || request.getQuantity() <= 0)
@@ -488,7 +493,7 @@ public class CartController {
                 }
             }
 
-            Long currentStock = getProductStock(conn, productId);
+            Long currentStock = getProductStock(conn, productId, branchId);
             if (currentStock != 9999L && request.getQuantity() > currentStock)
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                         .body(java.util.Collections.singletonMap("error",

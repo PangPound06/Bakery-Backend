@@ -47,17 +47,17 @@ class StoreBranchServiceTest {
     }
 
     @Test
-    @DisplayName("สาขาที่รับผิดชอบ: มารับที่ร้าน = สาขาที่เลือก · จัดส่ง = ใกล้หมุดที่สุด · ไม่มีหมุด = สาขาแรก")
-    void responsibleFor() {
+    @DisplayName("เรียงสาขาจากใกล้หมุดที่สุด · ไม่มีหมุด = ตามลำดับสาขา")
+    void activeByDistance() {
         StoreBranchEntity pattaya = branch(1L, "พัทยา");
         pattaya.setLatitude(12.93);
         pattaya.setLongitude(100.88);
-        lenient().when(repo.findByActiveTrueOrderBySortOrderAscIdAsc())
+        when(repo.findByActiveTrueOrderBySortOrderAscIdAsc())
                 .thenReturn(List.of(pattaya, branch(2L, "กรุงเทพ")));
 
-        assertThat(service.responsibleFor(1L, new GeoPoint(13.75, 100.50))).isEqualTo(1L);
-        assertThat(service.responsibleFor(null, new GeoPoint(13.75, 100.50))).isEqualTo(2L);
-        assertThat(service.responsibleFor(null, null)).isEqualTo(1L);
+        assertThat(service.activeByDistance(new GeoPoint(13.75, 100.50))).extracting(StoreBranchEntity::getId)
+                .containsExactly(2L, 1L);
+        assertThat(service.nearestTo(null)).map(StoreBranchEntity::getId).contains(1L);
     }
 
     @Test

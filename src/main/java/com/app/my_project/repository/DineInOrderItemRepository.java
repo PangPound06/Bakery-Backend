@@ -12,6 +12,8 @@ import java.util.List;
 public interface DineInOrderItemRepository extends JpaRepository<DineInOrderItemEntity, Long> {
     List<DineInOrderItemEntity> findByOrderId(Long orderId);
 
+    List<DineInOrderItemEntity> findByOrderIdIn(List<Long> orderIds);
+
     /** รายการอาหารของรอบที่จบแล้ว (เงื่อนไขเดียวกับ DineInOrderRepository.deleteFinishedBefore) — ลบก่อนตัวรอบ */
     @Modifying
     @Query(value = "delete from tb_dinein_order_items where order_id in (select d.id from tb_dinein_orders d where "

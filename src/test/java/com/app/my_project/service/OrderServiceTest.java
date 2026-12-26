@@ -72,7 +72,7 @@ class OrderServiceTest {
             });
             when(codeGenerator.generate(1L)).thenReturn("ORD1047291");
 
-            OrderEntity result = orderService.createOrder("user@test.com", sampleCreateRequest());
+            OrderEntity result = orderService.createOrder("user@test.com", sampleCreateRequest(), 3L);
 
             assertThat(result.getId()).isEqualTo(1L);
             assertThat(result.getOrdCode()).isEqualTo("ORD1047291");
@@ -84,7 +84,7 @@ class OrderServiceTest {
             verify(orderItemRepository).save(savedItem.capture());
             assertThat(savedItem.getValue().getNote()).isEqualTo("ใส่กล่องของขวัญ");
             // verify decrease stock
-            verify(stockService).decreaseStock(10L, 8);
+            verify(stockService).decreaseStock(3L, 10L, 8);
         }
 
         @Test
@@ -103,7 +103,7 @@ class OrderServiceTest {
             });
             when(codeGenerator.generate(any())).thenReturn("ORD123");
 
-            orderService.createOrder("user@test.com", req);
+            orderService.createOrder("user@test.com", req, 3L);
 
             ArgumentCaptor<OrderEntity> captor = ArgumentCaptor.forClass(OrderEntity.class);
             verify(orderRepository, atLeastOnce()).save(captor.capture());
@@ -129,10 +129,10 @@ class OrderServiceTest {
             });
             when(codeGenerator.generate(any())).thenReturn("ORD123");
 
-            orderService.createOrder("u@e.com", req);
+            orderService.createOrder("u@e.com", req, 3L);
 
             verify(orderItemRepository, never()).save(any());
-            verify(stockService, never()).decreaseStock(any(), anyInt());
+            verify(stockService, never()).decreaseStock(any(), any(), anyInt());
         }
     }
 
@@ -407,8 +407,8 @@ class OrderServiceTest {
             assertThat(result).isEqualTo(OrderService.CancelResult.SUCCESS);
 
             // ✅ ใช้ batchIncreaseStock — ไม่ loop increaseStock
-            verify(stockService).batchIncreaseStock(argThat(list -> list.size() == 2));
-            verify(stockService, never()).increaseStock(any(), anyInt());
+            verify(stockService).batchIncreaseStock(any(), argThat(list -> list.size() == 2));
+            verify(stockService, never()).increaseStock(any(), any(), anyInt());
 
             // verify ว่า status = cancelled
             verify(orderRepository).save(argThat(o -> "cancelled".equals(o.getOrderStatus())));
@@ -423,7 +423,7 @@ class OrderServiceTest {
             OrderService.CancelResult result = orderService.cancelOrder(1L);
 
             assertThat(result).isEqualTo(OrderService.CancelResult.ALREADY_DELIVERED);
-            verify(stockService, never()).batchIncreaseStock(any());
+            verify(stockService, never()).batchIncreaseStock(any(), any());
             verify(orderRepository, never()).save(any());
         }
 
@@ -470,7 +470,7 @@ class OrderServiceTest {
             OrderService.CancelResult result = orderService.cancelOrder(1L);
 
             assertThat(result).isEqualTo(OrderService.CancelResult.SUCCESS);
-            verify(stockService, never()).batchIncreaseStock(any());
+            verify(stockService, never()).batchIncreaseStock(any(), any());
             verify(orderRepository).save(any());
         }
     }

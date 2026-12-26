@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.*;
 import com.app.my_project.models.ProductModel;
 import com.app.my_project.models.ProductRequest;
 import com.app.my_project.service.JwtService;
+import com.app.my_project.common.ProductStock;
+import com.app.my_project.service.OrderBranchService;
 import com.app.my_project.service.ProductService;
 
 import java.util.Optional;
@@ -27,10 +29,12 @@ public class ProductController {
 
     private final ProductService productService;
     private final JwtService jwtService;
+    private final OrderBranchService branchAccess;
 
-    public ProductController(ProductService productService, JwtService jwtService) {
+    public ProductController(ProductService productService, JwtService jwtService, OrderBranchService branchAccess) {
         this.productService = productService;
         this.jwtService = jwtService;
+        this.branchAccess = branchAccess;
     }
 
     // ── Response DTOs ────────────────────────────────────────
@@ -84,20 +88,35 @@ public class ProductController {
                 .body(new ErrorResponse("เกิดข้อผิดพลาด: " + e.getMessage()));
     }
 
+    /** พนักงานประจำสาขาแก้จำนวนได้เฉพาะสาขาตัวเอง และสลับชนิดสต็อก (มีผลทุกสาขา) ไม่ได้ */
+    private boolean changesOtherBranchStock(String authHeader, Long id, ProductRequest r) {
+        return branchAccess.restrictedTo(authHeader).filter(own -> {
+            boolean otherBranch = r.getBranchStocks().stream().anyMatch(s -> !own.equals(s.branchId()));
+            boolean wantsFresh = r.getStockQuantity() != null && r.getStockQuantity() == ProductStock.FRESH;
+            boolean switchesType = id != null && r.getStockQuantity() != null && productService.getById(id, "all")
+                    .filter(p -> (p.getStockQuantity() == ProductStock.FRESH) != wantsFresh).isPresent();
+            return otherBranch || switchesType;
+        }).isPresent();
+    }
+
+    private static ResponseEntity<?> otherBranchStock() {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ErrorResponse("แก้สต็อกได้เฉพาะสาขาของคุณ"));
+    }
+
     // ── endpoints ────────────────────────────────────────────
     @GetMapping("")
-    public ResponseEntity<?> getAllProducts() {
+    public ResponseEntity<?> getAllProducts(@RequestParam(required = false) String branch) {
         try {
-            return ResponseEntity.ok(productService.getAll());
+            return ResponseEntity.ok(productService.getAll(branch));
         } catch (RuntimeException e) {
             return serverError(e);
         }
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getProductById(@PathVariable Long id) {
+    public ResponseEntity<?> getProductById(@PathVariable Long id, @RequestParam(required = false) String branch) {
         try {
-            Optional<ProductModel> product = productService.getById(id);
+            Optional<ProductModel> product = productService.getById(id, branch);
             if (product.isPresent())
                 return ResponseEntity.ok(product.get());
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ErrorResponse("ไม่พบสินค้า"));
@@ -107,9 +126,10 @@ public class ProductController {
     }
 
     @GetMapping("/category/{category}")
-    public ResponseEntity<?> getProductsByCategory(@PathVariable String category) {
+    public ResponseEntity<?> getProductsByCategory(@PathVariable String category,
+            @RequestParam(required = false) String branch) {
         try {
-            return ResponseEntity.ok(productService.getByCategory(category));
+            return ResponseEntity.ok(productService.getByCategory(category, branch));
         } catch (RuntimeException e) {
             return serverError(e);
         }
@@ -125,6 +145,8 @@ public class ProductController {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ErrorResponse("กรุณากรอกชื่อสินค้า"));
 
         try {
+            if (changesOtherBranchStock(authHeader, null, request))
+                return otherBranchStock();
             Long newId = productService.create(request);
             if (newId != null)
                 return ResponseEntity.status(HttpStatus.CREATED)
@@ -146,6 +168,8 @@ public class ProductController {
         try {
             if (!productService.exists(id))
                 return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ErrorResponse("ไม่พบสินค้า"));
+            if (changesOtherBranchStock(authHeader, id, request))
+                return otherBranchStock();
             if (productService.update(id, request))
                 return ResponseEntity.ok(new SuccessResponse("แก้ไขสินค้าสำเร็จ", id));
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)

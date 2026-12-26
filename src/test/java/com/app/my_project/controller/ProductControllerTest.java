@@ -5,6 +5,7 @@ import com.app.my_project.controller.ProductController.SuccessResponse;
 import com.app.my_project.models.ProductModel;
 import com.app.my_project.models.ProductRequest;
 import com.app.my_project.service.JwtService;
+import com.app.my_project.service.OrderBranchService;
 import com.app.my_project.service.ProductService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -42,6 +43,8 @@ class ProductControllerTest {
 
     @Mock
     private JwtService jwtService;
+    @Mock
+    private OrderBranchService branchAccess;
 
     @InjectMocks
     private ProductController controller;
@@ -82,9 +85,9 @@ class ProductControllerTest {
         @Test
         @DisplayName("คืนรายการสินค้า → 200")
         void success() {
-            when(productService.getAll()).thenReturn(List.of(makeProduct(1L), makeProduct(2L)));
+            when(productService.getAll(null)).thenReturn(List.of(makeProduct(1L), makeProduct(2L)));
 
-            ResponseEntity<?> res = controller.getAllProducts();
+            ResponseEntity<?> res = controller.getAllProducts(null);
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat((List<?>) res.getBody()).hasSize(2);
@@ -93,9 +96,9 @@ class ProductControllerTest {
         @Test
         @DisplayName("service พัง→ 500")
         void serviceError() {
-            when(productService.getAll()).thenThrow(new RuntimeException("db down"));
+            when(productService.getAll(null)).thenThrow(new RuntimeException("db down"));
 
-            ResponseEntity<?> res = controller.getAllProducts();
+            ResponseEntity<?> res = controller.getAllProducts(null);
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
             assertThat(asError(res).getMessage()).contains("db down");
@@ -108,9 +111,9 @@ class ProductControllerTest {
         @Test
         @DisplayName("เจอสินค้า → 200")
         void found() {
-            when(productService.getById(5L)).thenReturn(Optional.of(makeProduct(5L)));
+            when(productService.getById(5L, null)).thenReturn(Optional.of(makeProduct(5L)));
 
-            ResponseEntity<?> res = controller.getProductById(5L);
+            ResponseEntity<?> res = controller.getProductById(5L, null);
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(res.getBody()).isInstanceOf(ProductModel.class);
@@ -119,9 +122,9 @@ class ProductControllerTest {
         @Test
         @DisplayName("ไม่เจอสินค้า → 404")
         void notFound() {
-            when(productService.getById(99L)).thenReturn(Optional.empty());
+            when(productService.getById(99L, null)).thenReturn(Optional.empty());
 
-            ResponseEntity<?> res = controller.getProductById(99L);
+            ResponseEntity<?> res = controller.getProductById(99L, null);
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
             assertThat(asError(res).getMessage()).isEqualTo("ไม่พบสินค้า");
@@ -130,9 +133,9 @@ class ProductControllerTest {
         @Test
         @DisplayName("service พัง → 500")
         void serviceError() {
-            when(productService.getById(5L)).thenThrow(new RuntimeException("boom"));
+            when(productService.getById(5L, null)).thenThrow(new RuntimeException("boom"));
 
-            ResponseEntity<?> res = controller.getProductById(5L);
+            ResponseEntity<?> res = controller.getProductById(5L, null);
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         }
@@ -144,9 +147,9 @@ class ProductControllerTest {
         @Test
         @DisplayName("คืนรายการตามหมวด → 200")
         void success() {
-            when(productService.getByCategory("bakery")).thenReturn(List.of(makeProduct(1L)));
+            when(productService.getByCategory("bakery", null)).thenReturn(List.of(makeProduct(1L)));
 
-            ResponseEntity<?> res = controller.getProductsByCategory("bakery");
+            ResponseEntity<?> res = controller.getProductsByCategory("bakery", null);
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat((List<?>) res.getBody()).hasSize(1);
@@ -155,9 +158,9 @@ class ProductControllerTest {
         @Test
         @DisplayName("service พัง → 500")
         void serviceError() {
-            when(productService.getByCategory("bakery")).thenThrow(new RuntimeException("x"));
+            when(productService.getByCategory("bakery", null)).thenThrow(new RuntimeException("x"));
 
-            ResponseEntity<?> res = controller.getProductsByCategory("bakery");
+            ResponseEntity<?> res = controller.getProductsByCategory("bakery", null);
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         }
@@ -370,5 +373,29 @@ class ProductControllerTest {
 
             assertThat(res.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    @Test
+    @DisplayName("พนักงานประจำสาขา: แก้สต็อกสาขาอื่น หรือสลับชนิดสต็อกไม่ได้ · ของสาขาตัวเองได้")
+    void restrictedStaff_onlyOwnBranchStock() {
+        when(jwtService.isAdmin("Bearer staff")).thenReturn(true);
+        when(branchAccess.restrictedTo("Bearer staff")).thenReturn(Optional.of(3L));
+        when(productService.exists(1L)).thenReturn(true);
+        when(productService.getById(1L, "all")).thenReturn(Optional.of(makeProduct(1L)));
+        ProductRequest r = new ProductRequest();
+        r.setStockQuantity(5L);
+
+        r.setBranchStocks(List.of(new ProductRequest.BranchStock(9L, 5)));
+        assertThat(controller.updateProduct("Bearer staff", 1L, r).getStatusCode().value()).isEqualTo(403);
+
+        r.setBranchStocks(List.of());
+        r.setStockQuantity(9999L);
+        assertThat(controller.updateProduct("Bearer staff", 1L, r).getStatusCode().value()).isEqualTo(403);
+        verify(productService, never()).update(any(), any());
+
+        r.setStockQuantity(5L);
+        r.setBranchStocks(List.of(new ProductRequest.BranchStock(3L, 5)));
+        when(productService.update(1L, r)).thenReturn(true);
+        assertThat(controller.updateProduct("Bearer staff", 1L, r).getStatusCode().value()).isEqualTo(200);
     }
 }

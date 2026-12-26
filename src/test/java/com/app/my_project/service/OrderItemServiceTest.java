@@ -85,7 +85,7 @@ class OrderItemServiceTest {
             assertThat(result.result()).isEqualTo(OrderItemService.Result.SUCCESS);
 
             // ✅ ลด stock raw qty (1 ออเดอร์ * 8 ชิ้น = 8)
-            verify(stockService).decreaseStock(10L, 8);
+            verify(stockService).decreaseStock(any(), eq(10L), eq(8));
 
             // verify totals (price * displayQty = 100 * 1 = 100, total = 100 + 30 shipping)
             assertThat(result.totals().subtotal()).isEqualTo(100.0);
@@ -152,8 +152,8 @@ class OrderItemServiceTest {
 
             assertThat(result.result()).isEqualTo(OrderItemService.Result.SUCCESS);
             // diff = (3 * 8) - 8 = 16 → decreaseStock 16
-            verify(stockService).decreaseStock(10L, 16);
-            verify(stockService, never()).increaseStock(any(), anyInt());
+            verify(stockService).decreaseStock(any(), eq(10L), eq(16));
+            verify(stockService, never()).increaseStock(any(), any(), anyInt());
         }
 
         @Test
@@ -171,8 +171,8 @@ class OrderItemServiceTest {
             service.updateQuantity(1L, 100L, 1); // 3 → 1 ออเดอร์
 
             // diff = (1 * 8) - 24 = -16 → increaseStock 16
-            verify(stockService).increaseStock(10L, 16);
-            verify(stockService, never()).decreaseStock(any(), anyInt());
+            verify(stockService).increaseStock(any(), eq(10L), eq(16));
+            verify(stockService, never()).decreaseStock(any(), any(), anyInt());
         }
 
         @Test
@@ -247,7 +247,7 @@ class OrderItemServiceTest {
             OrderItemService.RemoveItemResult result = service.removeItem(1L, 100L);
 
             assertThat(result.result()).isEqualTo(OrderItemService.Result.SUCCESS);
-            verify(stockService).increaseStock(10L, 8);
+            verify(stockService).increaseStock(any(), eq(10L), eq(8));
             verify(orderItemRepository).deleteById(100L);
             // ✅ subtotal = 50 * 1 = 50, total = 50 + 30 shipping = 80
             assertThat(result.totals().subtotal()).isEqualTo(50.0);

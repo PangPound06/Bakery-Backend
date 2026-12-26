@@ -1,9 +1,12 @@
 package com.app.my_project.controller;
 
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.dto.request.CreateReservationRequest;
 import com.app.my_project.dto.request.UpdateReservationStatusRequest;
 import com.app.my_project.entity.TableReservationEntity;
 import com.app.my_project.repository.TableReservationRepository;
+import com.app.my_project.service.OrderBranchService;
+import com.app.my_project.service.StoreBranchService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /**
@@ -46,12 +50,17 @@ import static org.mockito.Mockito.*;
 class TableReservationControllerTest {
 
     @Mock private TableReservationRepository reservationRepository;
+    @Mock private StoreBranchService branches;
+    @Mock private OrderBranchService branchAccess;
+
+    private static final String AUTH = "Bearer staff";
 
     private TableReservationController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new TableReservationController(reservationRepository);
+        controller = new TableReservationController(reservationRepository, branches, branchAccess);
+        lenient().when(branches.isActive(3L)).thenReturn(true);
     }
 
     @AfterEach
@@ -74,6 +83,7 @@ class TableReservationControllerTest {
     private CreateReservationRequest validRequest() {
         // ใช้พรุ่งนี้เพื่อกัน flaky test กลางคืนตอนทดสอบ
         return new CreateReservationRequest(
+                    3L,
                 "5",
                 LocalDate.now().plusDays(1),
                 LocalTime.of(12, 0),
@@ -102,6 +112,7 @@ class TableReservationControllerTest {
         void createReservation_pastDate_returns400() {
             mockUser("user@example.com");
             CreateReservationRequest req = new CreateReservationRequest(
+                    3L,
                     "5",
                     LocalDate.now().minusDays(1), // ✗ เมื่อวาน
                     LocalTime.of(12, 0),
@@ -119,6 +130,7 @@ class TableReservationControllerTest {
         void createReservation_beforeOpenTime_returns400() {
             mockUser("user@example.com");
             CreateReservationRequest req = new CreateReservationRequest(
+                    3L,
                     "5",
                     LocalDate.now().plusDays(1),
                     LocalTime.of(8, 0), // ✗ ก่อนเปิด
@@ -136,6 +148,7 @@ class TableReservationControllerTest {
         void createReservation_afterCloseTime_returns400() {
             mockUser("user@example.com");
             CreateReservationRequest req = new CreateReservationRequest(
+                    3L,
                     "5",
                     LocalDate.now().plusDays(1),
                     LocalTime.of(21, 0), // ✗ หลังปิด
@@ -152,6 +165,7 @@ class TableReservationControllerTest {
         void createReservation_invalidSlot_returns400() {
             mockUser("user@example.com");
             CreateReservationRequest req = new CreateReservationRequest(
+                    3L,
                     "5",
                     LocalDate.now().plusDays(1),
                     LocalTime.of(12, 30), // ✗ ไม่ตรง slot
@@ -169,7 +183,7 @@ class TableReservationControllerTest {
         void createReservation_conflictingTime_returns409() {
             mockUser("user@example.com");
             // mock ให้มี conflict
-            when(reservationRepository.findConflicting(anyString(), any(), any()))
+            when(reservationRepository.findConflicting(eq(3L), anyString(), any(), any()))
                     .thenReturn(List.of(new TableReservationEntity()));
 
             ResponseEntity<?> response = controller.createReservation(validRequest());
@@ -182,7 +196,7 @@ class TableReservationControllerTest {
         @DisplayName("Happy path: จองสำเร็จ → 200 + reservationCode")
         void createReservation_validRequest_returns200() {
             mockUser("user@example.com");
-            when(reservationRepository.findConflicting(anyString(), any(), any()))
+            when(reservationRepository.findConflicting(eq(3L), anyString(), any(), any()))
                     .thenReturn(List.of()); // ไม่มี conflict
             when(reservationRepository.save(any(TableReservationEntity.class)))
                     .thenAnswer(inv -> {
@@ -222,7 +236,7 @@ class TableReservationControllerTest {
             when(reservationRepository.findById(1L))
                     .thenReturn(Optional.of(makeReservation("alice@example.com", "pending")));
 
-            ResponseEntity<?> response = controller.cancelReservation(1L);
+            ResponseEntity<?> response = controller.cancelReservation(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         }
@@ -234,7 +248,7 @@ class TableReservationControllerTest {
             when(reservationRepository.findById(1L))
                     .thenReturn(Optional.of(makeReservation("alice@example.com", "pending")));
 
-            ResponseEntity<?> response = controller.cancelReservation(1L);
+            ResponseEntity<?> response = controller.cancelReservation(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         }
@@ -246,7 +260,7 @@ class TableReservationControllerTest {
             when(reservationRepository.findById(1L))
                     .thenReturn(Optional.of(makeReservation("alice@example.com", "pending")));
 
-            ResponseEntity<?> response = controller.cancelReservation(1L);
+            ResponseEntity<?> response = controller.cancelReservation(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         }
@@ -258,7 +272,7 @@ class TableReservationControllerTest {
             when(reservationRepository.findById(1L))
                     .thenReturn(Optional.of(makeReservation("alice@example.com", "cancelled")));
 
-            ResponseEntity<?> response = controller.cancelReservation(1L);
+            ResponseEntity<?> response = controller.cancelReservation(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }
@@ -270,7 +284,7 @@ class TableReservationControllerTest {
             when(reservationRepository.findById(1L))
                     .thenReturn(Optional.of(makeReservation("alice@example.com", "completed")));
 
-            ResponseEntity<?> response = controller.cancelReservation(1L);
+            ResponseEntity<?> response = controller.cancelReservation(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }
@@ -281,7 +295,7 @@ class TableReservationControllerTest {
             mockUser("alice@example.com");
             when(reservationRepository.findById(999L)).thenReturn(Optional.empty());
 
-            ResponseEntity<?> response = controller.cancelReservation(999L);
+            ResponseEntity<?> response = controller.cancelReservation(999L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         }
@@ -298,7 +312,7 @@ class TableReservationControllerTest {
             mockUser("user@example.com");
 
             ResponseEntity<?> response = controller.updateStatus(
-                    1L, new UpdateReservationStatusRequest("confirmed"));
+                    1L, new UpdateReservationStatusRequest("confirmed"), AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         }
@@ -314,7 +328,7 @@ class TableReservationControllerTest {
             when(reservationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             ResponseEntity<?> response = controller.updateStatus(
-                    1L, new UpdateReservationStatusRequest("confirmed"));
+                    1L, new UpdateReservationStatusRequest("confirmed"), AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         }
@@ -339,7 +353,7 @@ class TableReservationControllerTest {
         mockAdmin("admin@empbakery.com");
         when(reservationRepository.deleteByStatuses(List.of("completed", "cancelled"))).thenReturn(3);
 
-        ResponseEntity<?> res = controller.deleteFinishedReservations();
+        ResponseEntity<?> res = controller.deleteFinishedReservations(AUTH);
 
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(((Map<?, ?>) res.getBody()).get("deleted")).isEqualTo(3);
@@ -351,7 +365,41 @@ class TableReservationControllerTest {
     void deleteFinished_customerForbidden() {
         mockUser("me@example.com");
 
-        assertThat(controller.deleteFinishedReservations().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(controller.deleteFinishedReservations(AUTH).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         verify(reservationRepository, never()).deleteByStatuses(anyList());
+    }
+
+    @Test
+    @DisplayName("สาขาปิด → จองไม่ได้")
+    void inactiveBranch_rejected() {
+        mockUser("user@example.com");
+        when(branches.isActive(3L)).thenReturn(false);
+
+        assertThat(controller.createReservation(validRequest()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        verify(reservationRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("พนักงานประจำสาขา: เห็น/ลบที่จบแล้วเฉพาะสาขาตัวเอง และแตะของสาขาอื่นไม่ได้")
+    void restrictedStaff() {
+        mockAdmin("staff@empbakery.com");
+        TableReservationEntity mine = new TableReservationEntity();
+        mine.setBranchId(3L);
+        TableReservationEntity other = new TableReservationEntity();
+        other.setBranchId(9L);
+        when(branchAccess.filterFor(AUTH, null)).thenReturn(Optional.of(OrderBranchFilter.staffOf(3L)));
+        when(reservationRepository.findAllByOrderByReservationDateDescReservationTimeDesc())
+                .thenReturn(List.of(mine, other));
+        assertThat((List<?>) controller.getAllReservations(null, null, AUTH).getBody()).hasSize(1);
+
+        when(branchAccess.restrictedTo(AUTH)).thenReturn(Optional.of(3L));
+        controller.deleteFinishedReservations(AUTH);
+        verify(reservationRepository).deleteByStatusesInBranch(List.of("completed", "cancelled"), 3L);
+        verify(reservationRepository, never()).deleteByStatuses(anyList());
+
+        when(reservationRepository.findById(2L)).thenReturn(Optional.of(other));
+        when(branchAccess.isOtherBranchId(AUTH, 9L)).thenReturn(true);
+        assertThat(controller.deleteReservation(2L, AUTH).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(reservationRepository, never()).deleteById(any());
     }
 }

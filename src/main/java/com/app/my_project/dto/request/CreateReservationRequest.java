@@ -19,6 +19,7 @@ import java.time.LocalTime;
  *
  * Frontend ส่ง JSON มาแบบเดิม:
  *   {
+ *     "branchId": 1,
  *     "tableNo": "5",
  *     "reservationDate": "2025-05-20",
  *     "reservationTime": "12:30",
@@ -29,6 +30,9 @@ import java.time.LocalTime;
  *   }
  */
 public record CreateReservationRequest(
+        @NotNull(message = "กรุณาเลือกสาขา")
+        Long branchId,
+
         @NotBlank(message = "กรุณาเลือกโต๊ะ")
         String tableNo,
 
@@ -59,6 +63,7 @@ public record CreateReservationRequest(
     /** Trim white-space ใน fields ที่ user กรอก — เรียกหลัง validate */
     public CreateReservationRequest trimmed() {
         return new CreateReservationRequest(
+                branchId,
                 tableNo != null ? tableNo.trim() : null,
                 reservationDate,
                 reservationTime,

@@ -22,6 +22,12 @@ public interface TableReservationRepository extends JpaRepository<TableReservati
     @Query("delete from TableReservationEntity r where r.status in :statuses")
     int deleteByStatuses(@Param("statuses") Collection<String> statuses);
 
+    /** เหมือน deleteByStatuses แต่เฉพาะสาขาเดียว (พนักงานประจำสาขา) */
+    @Transactional
+    @Modifying
+    @Query("delete from TableReservationEntity r where r.status in :statuses and r.branchId = :branchId")
+    int deleteByStatusesInBranch(@Param("statuses") Collection<String> statuses, @Param("branchId") Long branchId);
+
     /**
      * ลบการจองที่จบแล้วตามสถานะ ซึ่งเปลี่ยนสถานะก่อนเวลานี้ (แถวเก่าที่ไม่มี updatedAt ใช้ createdAt) — คืนจำนวนที่ลบ
      * ใช้กับงานลบอัตโนมัติ (FinishedRecordsCleaner)
@@ -44,12 +50,14 @@ public interface TableReservationRepository extends JpaRepository<TableReservati
     // ตรวจสอบว่าโต๊ะถูกจองแล้วในช่วงเวลานั้นหรือยัง (ไม่นับที่ถูก cancelled)
     @Query("""
         SELECT r FROM TableReservationEntity r
-        WHERE r.tableNo = :tableNo
+        WHERE r.branchId = :branchId
+          AND r.tableNo = :tableNo
           AND r.reservationDate = :date
           AND r.reservationTime = :time
           AND r.status <> 'cancelled'
     """)
     List<TableReservationEntity> findConflicting(
+            @Param("branchId") Long branchId,
             @Param("tableNo") String tableNo,
             @Param("date") LocalDate date,
             @Param("time") LocalTime time);
@@ -58,6 +66,6 @@ public interface TableReservationRepository extends JpaRepository<TableReservati
     List<TableReservationEntity> findByReservationDateOrderByReservationTimeAsc(LocalDate date);
 
     // ดึงการจองตามโต๊ะ + วันที่
-    List<TableReservationEntity> findByTableNoAndReservationDateOrderByReservationTimeAsc(
-            String tableNo, LocalDate date);
+    List<TableReservationEntity> findByBranchIdAndTableNoAndReservationDateOrderByReservationTimeAsc(
+            Long branchId, String tableNo, LocalDate date);
 }

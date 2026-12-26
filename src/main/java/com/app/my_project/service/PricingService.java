@@ -2,6 +2,7 @@ package com.app.my_project.service;
 
 import com.app.my_project.common.CartMode;
 import com.app.my_project.common.ProductQuantityHelper;
+import com.app.my_project.common.ProductStock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -38,9 +39,6 @@ public class PricingService {
 
     private static final Logger log = LoggerFactory.getLogger(PricingService.class);
 
-    /** stock = 9999 หมายถึงสินค้าทำสด ไม่นับ stock */
-    private static final long FRESH_STOCK_VALUE = 9999L;
-
     private final JdbcTemplate jdbcTemplate;
     private final ProductQuantityHelper qtyHelper;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
@@ -65,17 +63,23 @@ public class PricingService {
         return computeUnitPrice(p, selectedOption);
     }
 
+    /** ตะกร้าออนไลน์ที่ยังไม่รู้สาขา — สาขาที่มีของครบเลือกทีหลังที่ BranchPicker */
+    public PricedCart priceCart(String email, CartMode mode) {
+        return priceCart(email, mode, null);
+    }
+
     /**
      * คำนวณราคาตะกร้าของ user ใหม่ทั้งใบจาก tb_products
      * ตรวจ stock / isAvailable ไปด้วยในตัว
      *
      * @param mode ตะกร้าใบไหน — ทานในร้านไม่มีค่าจัดส่ง
+     * @param branchId สาขาที่จะตัดของ (ทานที่ร้าน) · null = สาขาที่มีมากที่สุด
      * @throws CartValidationException ถ้าตะกร้าว่าง สินค้าหมด หรือปิดขาย
      */
-    public PricedCart priceCart(String email, CartMode mode) {
+    public PricedCart priceCart(String email, CartMode mode, Long branchId) {
         String sql = "SELECT c.product_id, c.quantity, c.selected_option, c.note, " +
                 "       p.name, p.price, p.options, p.category, p.image, " +
-                "       p.\"stockQuantity\" AS stock_qty, p.\"isAvailable\" AS is_available " +
+                "       " + ProductStock.sellableSql(branchId) + " AS stock_qty, p.\"isAvailable\" AS is_available " +
                 "FROM tb_cart c " +
                 "JOIN tb_products p ON p.id = c.product_id " +
                 "WHERE c.email = ? AND c.cart_mode = ? " +
@@ -117,7 +121,7 @@ public class PricingService {
             if (!available) {
                 throw new CartValidationException("สินค้า \"" + name + "\" ปิดการขายแล้ว กรุณานำออกจากตะกร้า");
             }
-            if (stock != FRESH_STOCK_VALUE && stock < rawQty) {
+            if (stock != ProductStock.FRESH && stock < rawQty) {
                 throw new CartValidationException(
                         "สินค้า \"" + name + "\" คงเหลือไม่พอ (เหลือ " + stock + " ชิ้น)");
             }

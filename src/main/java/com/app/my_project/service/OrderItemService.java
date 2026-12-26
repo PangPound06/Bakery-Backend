@@ -95,7 +95,7 @@ public class OrderItemService {
         int rawQty = qtyHelper.toRawQty(req.displayQty(), req.selectedOption());
 
         // ลด stock
-        stockService.decreaseStock(req.productId(), rawQty);
+        stockService.decreaseStock(order.getBranchId(), req.productId(), rawQty);
 
         // บันทึก item
         OrderItemEntity newItem = new OrderItemEntity();
@@ -147,9 +147,9 @@ public class OrderItemService {
 
         // ปรับ stock
         if (diff > 0) {
-            stockService.decreaseStock(item.getProductId(), diff);
+            stockService.decreaseStock(order.getBranchId(), item.getProductId(), diff);
         } else if (diff < 0) {
-            stockService.increaseStock(item.getProductId(), Math.abs(diff));
+            stockService.increaseStock(order.getBranchId(), item.getProductId(), Math.abs(diff));
         }
 
         item.setQuantity(newRawQty);
@@ -188,7 +188,7 @@ public class OrderItemService {
         }
 
         // คืน stock
-        stockService.increaseStock(item.getProductId(), item.getQuantity());
+        stockService.increaseStock(order.getBranchId(), item.getProductId(), item.getQuantity());
 
         orderItemRepository.deleteById(itemId);
 

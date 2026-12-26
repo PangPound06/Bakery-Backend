@@ -1,6 +1,7 @@
 package com.app.my_project.controller;
 
 import com.app.my_project.common.CheckoutMethod;
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.common.ProductQuantityHelper;
 import com.app.my_project.entity.DineInOrderEntity;
 import com.app.my_project.entity.DineInOrderItemEntity;
@@ -9,9 +10,12 @@ import com.app.my_project.repository.DineInOrderItemRepository;
 import com.app.my_project.repository.DineInOrderRepository;
 import com.app.my_project.service.DineInBillService;
 import com.app.my_project.service.JwtService;
+import com.app.my_project.service.OrderBranchService;
 import com.app.my_project.service.PaymentStarter;
 import com.app.my_project.service.PaymentStateService;
 import com.app.my_project.service.PricingService;
+import com.app.my_project.service.StockService;
+import com.app.my_project.service.StoreBranchService;
 import com.app.my_project.service.StripeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,9 +27,6 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
 
-import javax.sql.DataSource;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
 
 /**
  * ทานในร้าน — สั่งอาหารเข้าครัว เรียกเก็บบิล และหน้าจัดการของแอดมิน
@@ -41,22 +42,26 @@ public class DineInOrderController {
     public DineInOrderController(
             DineInOrderRepository dineInOrderRepository,
             DineInOrderItemRepository dineInOrderItemRepository,
-            DataSource dataSource,
+            StockService stockService,
             JwtService jwtService,
             ProductQuantityHelper qtyHelper,
             StripeService stripeService,
             PaymentStateService paymentStateService,
             DineInBillService billService,
-            PaymentStarter paymentStarter) {
+            PaymentStarter paymentStarter,
+            OrderBranchService orderBranches,
+            StoreBranchService storeBranches) {
         this.dineInOrderRepository = dineInOrderRepository;
         this.dineInOrderItemRepository = dineInOrderItemRepository;
-        this.dataSource = dataSource;
+        this.stockService = stockService;
         this.jwtService = jwtService;
         this.qtyHelper = qtyHelper;
         this.stripeService = stripeService;
         this.paymentStateService = paymentStateService;
         this.billService = billService;
         this.paymentStarter = paymentStarter;
+        this.orderBranches = orderBranches;
+        this.storeBranches = storeBranches;
     }
 
     private static final Logger log = LoggerFactory.getLogger(DineInOrderController.class);
@@ -65,7 +70,7 @@ public class DineInOrderController {
 
     private final DineInOrderItemRepository dineInOrderItemRepository;
 
-    private final DataSource dataSource;
+    private final StockService stockService;
 
     private final JwtService jwtService;
 
@@ -79,7 +84,9 @@ public class DineInOrderController {
 
     private final PaymentStarter paymentStarter;
 
-    private static final int FRESH_STOCK_VALUE = 9999;
+    private final OrderBranchService orderBranches;
+
+    private final StoreBranchService storeBranches;
 
     // ✅ FIX #3: สถานะที่อนุญาตให้ admin เปลี่ยนได้
     private static final Set<String> VALID_STATUSES = Set.of(
@@ -92,14 +99,15 @@ public class DineInOrderController {
     /**
      * ส่งตะกร้าทานในร้านเข้าครัว
      *
-     * body: { tableNo, dineType, note } — รายการและราคามาจากตะกร้าทานในร้านของลูกค้า (คิดราคาที่ server)
+     * body: { branchId, tableNo, dineType, note } — รายการและราคามาจากตะกร้าทานในร้านของลูกค้า (คิดราคาที่ server)
      * note = หมายเหตุถึงครัว (ไม่บังคับ)
      * dineType ใช้เฉพาะออเดอร์แรกของมื้อ / บุฟเฟต์ที่หมดเวลาแล้ว → 409
      */
     @PostMapping("/orders")
     public ResponseEntity<?> createOrder(@RequestBody Map<String, Object> request) {
         try {
-            DineInOrderEntity saved = billService.placeTableOrder(currentEmail(), asString(request.get("tableNo")),
+            DineInOrderEntity saved = billService.placeTableOrder(currentEmail(), asLong(request.get("branchId")),
+                    asString(request.get("tableNo")),
                     DineInBillService.DineType.parse(asString(request.get("dineType"))),
                     asString(request.get("note")));
             return ResponseEntity.ok(Map.of(
@@ -195,12 +203,26 @@ public class DineInOrderController {
         return v == null ? null : v.toString().trim();
     }
 
+    private static Long asLong(Object v) {
+        try {
+            return v == null ? null : Long.valueOf(v.toString().trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static ResponseEntity<Map<String, Object>> otherBranch() {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(Map.of("success", false, "message", "รอบอาหารนี้เป็นของสาขาอื่น"));
+    }
+
     // ✅ User ดูออเดอร์ของตัวเอง
     @GetMapping("/my-orders")
     public ResponseEntity<?> getMyOrders(@RequestParam(required = false) String tableNo) {
         try {
             List<DineInOrderEntity> filtered = billService.activeTableOrders(currentEmail(), tableNo);
 
+            Map<Long, String> branchNames = storeBranches.names();
             List<Map<String, Object>> result = new ArrayList<>();
             for (DineInOrderEntity order : filtered) {
                 List<DineInOrderItemEntity> items = dineInOrderItemRepository.findByOrderId(order.getId());
@@ -222,6 +244,8 @@ public class DineInOrderController {
                 o.put("ordCode", order.getOrdCode());
                 o.put("orderStatus", order.getOrderStatus());
                 o.put("tableNo", order.getTableNo());
+                o.put("branchId", order.getBranchId());
+                o.put("branchName", StoreBranchService.displayName(branchNames, order.getBranchId()));
                 o.put("note", order.getNote());
                 o.put("dineType", order.getDineType());
                 o.put("total", order.getTotal());
@@ -239,8 +263,15 @@ public class DineInOrderController {
 
     // ✅ Admin ดูทุกออเดอร์
     @GetMapping("/admin/orders")
-    public ResponseEntity<?> getAllOrders() {
-        List<DineInOrderEntity> orders = dineInOrderRepository.findAllByOrderByCreatedAtDesc();
+    public ResponseEntity<?> getAllOrders(@RequestParam(required = false) String branch,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        Optional<OrderBranchFilter> scope = orderBranches.filterFor(auth, branch);
+        if (scope.isEmpty())
+            return fail(HttpStatus.FORBIDDEN, "ต้องเป็นผู้ดูแลระบบเท่านั้น");
+
+        List<DineInOrderEntity> orders = dineInOrderRepository.findAllByOrderByCreatedAtDesc().stream()
+                .filter(o -> scope.get().matches(o.getBranchId())).toList();
+        Map<Long, String> branchNames = storeBranches.names();
         List<Map<String, Object>> result = new ArrayList<>();
         for (DineInOrderEntity order : orders) {
             List<DineInOrderItemEntity> items = dineInOrderItemRepository.findByOrderId(order.getId());
@@ -249,6 +280,8 @@ public class DineInOrderController {
             o.put("ordCode", order.getOrdCode());
             o.put("email", order.getEmail());
             o.put("tableNo", order.getTableNo());
+            o.put("branchId", order.getBranchId());
+            o.put("branchName", StoreBranchService.displayName(branchNames, order.getBranchId()));
             o.put("note", order.getNote());
             o.put("dineType", order.getDineType());
             o.put("orderStatus", order.getOrderStatus());
@@ -263,8 +296,11 @@ public class DineInOrderController {
 
     // ✅ Admin ดูรายละเอียดออเดอร์
     @GetMapping("/admin/orders/{id}")
-    public ResponseEntity<?> getOrderDetail(@PathVariable Long id) {
+    public ResponseEntity<?> getOrderDetail(@PathVariable Long id,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         return dineInOrderRepository.findById(id).map(order -> {
+            if (orderBranches.isOtherBranchId(auth, order.getBranchId()))
+                return otherBranch();
             List<DineInOrderItemEntity> items = dineInOrderItemRepository.findByOrderId(id);
             Map<String, Object> response = new HashMap<>();
             Map<String, Object> o = new HashMap<>();
@@ -272,6 +308,8 @@ public class DineInOrderController {
             o.put("ordCode", order.getOrdCode());
             o.put("email", order.getEmail());
             o.put("tableNo", order.getTableNo());
+            o.put("branchId", order.getBranchId());
+            o.put("branchName", StoreBranchService.displayName(storeBranches.names(), order.getBranchId()));
             o.put("note", order.getNote());
             o.put("dineType", order.getDineType());
             o.put("orderStatus", order.getOrderStatus());
@@ -286,7 +324,8 @@ public class DineInOrderController {
 
     // ✅ Admin อัพเดทสถานะ
     @PutMapping("/admin/orders/{id}/status")
-    public ResponseEntity<?> updateStatus(@PathVariable Long id, @RequestBody Map<String, String> request) {
+    public ResponseEntity<?> updateStatus(@PathVariable Long id, @RequestBody Map<String, String> request,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         Map<String, Object> response = new HashMap<>();
 
         // ✅ FIX #3: validate สถานะ
@@ -299,6 +338,8 @@ public class DineInOrderController {
         }
 
         return dineInOrderRepository.findById(id).map(order -> {
+            if (orderBranches.isOtherBranchId(auth, order.getBranchId()))
+                return otherBranch();
             order.setOrderStatus(newStatus);
             dineInOrderRepository.save(order);
 
@@ -313,9 +354,12 @@ public class DineInOrderController {
 
     // ✅ Admin ยกเลิก
     @PutMapping("/admin/orders/{id}/cancel")
-    public ResponseEntity<?> cancelOrder(@PathVariable Long id) {
+    public ResponseEntity<?> cancelOrder(@PathVariable Long id,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         Map<String, Object> response = new HashMap<>();
         return dineInOrderRepository.findById(id).map(order -> {
+            if (orderBranches.isOtherBranchId(auth, order.getBranchId()))
+                return otherBranch();
             try {
                 // ✅ FIX #4: ไม่ให้ยกเลิกออเดอร์ที่เสร็จแล้วหรือจ่ายแล้ว
                 if ("completed".equals(order.getOrderStatus())) {
@@ -331,26 +375,11 @@ public class DineInOrderController {
 
                 // ✅ คืน stock เมื่อยกเลิก
                 List<DineInOrderItemEntity> items = dineInOrderItemRepository.findByOrderId(id);
-                try (Connection conn = dataSource.getConnection()) {
-                    for (DineInOrderItemEntity item : items) {
-                        String restoreStockSql = "UPDATE tb_products " +
-                                "SET \"stockQuantity\" = \"stockQuantity\" + ?, \"isAvailable\" = true " +
-                                "WHERE id = ? AND \"stockQuantity\" != " + FRESH_STOCK_VALUE;
-                        /*
-                         * ✅ คืนเป็น "ชิ้น" ให้ตรงกับที่ตัดไปตอนสั่ง
-                         *    ตอนสั่งตัด 8 ชิ้นสำหรับเค้ก 1 ปอนด์ ถ้าคืนแค่ 1
-                         *    ของจะหายจากระบบ 7 ชิ้นทุกครั้งที่ยกเลิก
-                         */
-                        int restoreQty = qtyHelper.toRawQty(
-                                item.getQuantity(), item.getSelectedOption());
-
-                        try (PreparedStatement stmt = conn.prepareStatement(restoreStockSql)) {
-                            stmt.setInt(1, restoreQty);
-                            stmt.setLong(2, item.getProductId());
-                            stmt.executeUpdate();
-                        }
-                    }
-                }
+                // คืนเป็น "ชิ้น" ให้ตรงกับที่ตัดไปตอนสั่ง (เค้ก 1 ปอนด์ = 8) กลับไปที่สาขาของโต๊ะ
+                stockService.batchIncreaseStock(order.getBranchId(), items.stream()
+                        .map(i -> new StockService.StockChange(i.getProductId(),
+                                qtyHelper.toRawQty(i.getQuantity(), i.getSelectedOption())))
+                        .toList());
                 order.setOrderStatus("cancelled");
                 dineInOrderRepository.save(order);
 
@@ -375,6 +404,7 @@ public class DineInOrderController {
     @DeleteMapping("/admin/orders/all")
     @Transactional
     public ResponseEntity<?> deleteAllDineIn(
+            @RequestParam(required = false) String branch,
             @RequestHeader(value = "Authorization", required = false) String auth) {
         Map<String, Object> response = new HashMap<>();
 
@@ -386,12 +416,18 @@ public class DineInOrderController {
         }
 
         try {
-            long itemCount = dineInOrderItemRepository.count();
-            long orderCount = dineInOrderRepository.count();
+            // พนักงานประจำสาขาลบได้เฉพาะของสาขาตัวเอง
+            OrderBranchFilter scope = orderBranches.filterFor(auth, branch).orElse(OrderBranchFilter.ALL);
+            List<DineInOrderEntity> orders = dineInOrderRepository.findAll().stream()
+                    .filter(o -> scope.matches(o.getBranchId())).toList();
+            List<DineInOrderItemEntity> items = orders.isEmpty() ? List.of()
+                    : dineInOrderItemRepository.findByOrderIdIn(orders.stream().map(DineInOrderEntity::getId).toList());
+            int itemCount = items.size();
+            int orderCount = orders.size();
 
             // ลบตารางลูกก่อนตารางแม่ เพื่อกัน foreign key constraint
-            dineInOrderItemRepository.deleteAllInBatch();
-            dineInOrderRepository.deleteAllInBatch();
+            dineInOrderItemRepository.deleteAllInBatch(items);
+            dineInOrderRepository.deleteAllInBatch(orders);
 
             log.info("Admin ลบข้อมูล dine-in ทั้งหมด: {} orders, {} items", orderCount, itemCount);
 

@@ -42,6 +42,18 @@ public class DineInOrderEntity {
     @Column(name = "note", length = 200)
     private String note;
 
+    /** สาขาของโต๊ะนี้ — โต๊ะ 5 ของแต่ละสาขาเป็นคนละโต๊ะ */
+    @Column(name = "branch_id")
+    private Long branchId;
+
+    public Long getBranchId() {
+        return branchId;
+    }
+
+    public void setBranchId(Long branchId) {
+        this.branchId = branchId;
+    }
+
     public String getNote() {
         return note;
     }

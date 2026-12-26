@@ -44,6 +44,8 @@ class CheckoutControllerOpenDineInTest {
     @Mock private StoreBranchService storeBranchService;
     @Mock private OrderCodeService orderCodeService;
     @Mock private DineInBillService dineInBillService;
+    @Mock private BranchPicker branchPicker;
+    @Mock private StockService stockService;
 
     @InjectMocks private CheckoutController controller;
 

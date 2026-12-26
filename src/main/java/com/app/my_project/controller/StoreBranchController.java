@@ -3,7 +3,9 @@ package com.app.my_project.controller;
 import com.app.my_project.common.ApiResponse;
 import com.app.my_project.entity.StoreBranchEntity;
 import com.app.my_project.service.JwtService;
+import com.app.my_project.service.StockService;
 import com.app.my_project.service.StoreBranchService;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,10 +25,12 @@ public class StoreBranchController {
 
     private final StoreBranchService service;
     private final JwtService jwtService;
+    private final StockService stock;
 
-    public StoreBranchController(StoreBranchService service, JwtService jwtService) {
+    public StoreBranchController(StoreBranchService service, JwtService jwtService, StockService stock) {
         this.service = service;
         this.jwtService = jwtService;
+        this.stock = stock;
     }
 
     @GetMapping
@@ -77,6 +81,10 @@ public class StoreBranchController {
             @PathVariable Long id,
             @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!jwtService.isAdmin(auth)) return ApiResponse.forbidden();
+        int pieces = stock.piecesAt(id);
+        if (pieces > 0)
+            return ApiResponse.error(HttpStatus.CONFLICT, "สาขานี้ยังมีสต็อก " + pieces
+                    + " ชิ้น ปรับเป็น 0 ที่หน้าจัดการสินค้าก่อนลบ (หรือปิดใช้งานสาขาแทน)");
         if (!service.delete(id)) return ApiResponse.notFound("ไม่พบสาขานี้");
         return ApiResponse.ok("ลบสาขาแล้ว");
     }

@@ -1,10 +1,17 @@
 package com.app.my_project.models;
 
+import java.util.List;
+
 /**
  * Request body สำหรับสร้าง/แก้ไขสินค้า
  * (ย้ายออกมาจาก ProductController เพื่อให้ controller บางลงและทดสอบง่ายขึ้น)
  */
 public class ProductRequest {
+
+    /** จำนวนใหม่ของสาขาหนึ่ง */
+    public record BranchStock(Long branchId, Integer quantity) {
+    }
+
     private String name;
     private Double price;
     private String category;
@@ -15,6 +22,16 @@ public class ProductRequest {
     private Long stockQuantity;
     private Boolean isAvailable;
     private String options;
+    /** เฉพาะสาขาที่แก้จำนวน — สาขาที่ไม่ส่งมาคงเดิม (กันเซฟทับของที่เพิ่งขายไประหว่างเปิดฟอร์ม) */
+    private List<BranchStock> branchStocks;
+
+    public List<BranchStock> getBranchStocks() {
+        return branchStocks == null ? List.of() : branchStocks;
+    }
+
+    public void setBranchStocks(List<BranchStock> branchStocks) {
+        this.branchStocks = branchStocks;
+    }
 
     public String getName() {
         return name;

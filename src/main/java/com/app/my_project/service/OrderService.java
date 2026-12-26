@@ -58,10 +58,12 @@ public class OrderService {
 
     /**
      * สร้าง order ใหม่ + save items + ลด stock (all-or-nothing transaction)
+     *
+     * @param branchId สาขาที่รับผิดชอบ — ตัดของจากสาขานี้ (null = ไม่ระบุสาขา ตัดจากสาขาแรก)
      * @return saved order entity (มี ordCode แล้ว)
      */
     @Transactional
-    public OrderEntity createOrder(String email, CreateOrderRequest req) {
+    public OrderEntity createOrder(String email, CreateOrderRequest req, Long branchId) {
         // 1. save order header
         OrderEntity order = new OrderEntity();
         order.setEmail(email);
@@ -80,6 +82,7 @@ public class OrderService {
         order.setReceiverPhone(req.receiverPhone());
         order.setReceiverAddress(req.receiverAddress());
         order.setNote(req.note());
+        order.setBranchId(branchId);
         order.setCreatedAt(LocalDateTime.now());
 
         OrderEntity saved = orderRepository.save(order);
@@ -100,7 +103,7 @@ public class OrderService {
                 entity.setImage(item.image());
                 orderItemRepository.save(entity);
 
-                stockService.decreaseStock(item.productId(), item.quantity());
+                stockService.decreaseStock(branchId, item.productId(), item.quantity());
             }
         }
 
@@ -290,7 +293,7 @@ public class OrderService {
             List<StockService.StockChange> changes = items.stream()
                     .map(i -> new StockService.StockChange(i.getProductId(), i.getQuantity()))
                     .toList();
-            stockService.batchIncreaseStock(changes);
+            stockService.batchIncreaseStock(order.getBranchId(), changes);
         }
 
         order.setOrderStatus("cancelled");

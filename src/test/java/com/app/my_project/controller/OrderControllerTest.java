@@ -94,8 +94,9 @@ class OrderControllerTest {
         @DisplayName("แอดมิน (POS) สร้างออเดอร์แทนลูกค้า → return orderId + ordCode")
         void create_success() {
             mockAdmin();
+            when(orderBranches.sellingBranch(ADMIN_AUTH, 3L)).thenReturn(Optional.of(3L));
             OrderEntity saved = makeOrder(1L);
-            when(orderService.createOrder(eq("user@test.com"), any()))
+            when(orderService.createOrder(eq("user@test.com"), any(), eq(3L)))
                     .thenReturn(saved);
 
             Map<String, Object> body = new HashMap<>();
@@ -103,6 +104,7 @@ class OrderControllerTest {
             body.put("subtotal", 100.0);
             body.put("total", 130.0);
             body.put("items", List.of());
+            body.put("branchId", 3);
 
             ResponseEntity<?> response = controller.createOrder(body, ADMIN_AUTH);
 
@@ -110,6 +112,18 @@ class OrderControllerTest {
             @SuppressWarnings("unchecked")
             Map<String, Object> resBody = (Map<String, Object>) response.getBody();
             assertThat(resBody.get("orderId")).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("POS ไม่รู้ว่าขายจากสาขาไหน → 400 ไม่สร้างออเดอร์ (ตัดสต็อกผิดสาขาไม่ได้)")
+        void create_withoutBranch_returns400() {
+            mockAdmin();
+            when(orderBranches.sellingBranch(ADMIN_AUTH, null)).thenReturn(Optional.empty());
+
+            ResponseEntity<?> response = controller.createOrder(new HashMap<>(Map.of("email", "u@t.com")), ADMIN_AUTH);
+
+            assertThat(response.getStatusCode().value()).isEqualTo(400);
+            verifyNoInteractions(orderService);
         }
 
         @Test
@@ -141,7 +155,8 @@ class OrderControllerTest {
         @DisplayName("Service throw → 500")
         void create_serviceThrows_returns500() {
             mockAdmin();
-            when(orderService.createOrder(any(), any())).thenThrow(new RuntimeException("DB error"));
+            when(orderService.createOrder(any(), any(), any())).thenThrow(new RuntimeException("DB error"));
+            when(orderBranches.sellingBranch(ADMIN_AUTH, null)).thenReturn(Optional.of(3L));
 
             Map<String, Object> body = new HashMap<>();
             body.put("email", "u@t.com");
@@ -741,7 +756,7 @@ class OrderControllerTest {
         void admin_seesRevenue() {
             mockAdmin();
             OrderStatsService.TopProduct top = new OrderStatsService.TopProduct(
-                    "Cake", "1 ปอนด์", "cake", 5L, 500L, 3L);
+                    "Cake", "1 ปอนด์", "cake", 5L, 500L, 3L, List.of(new OrderStatsService.BranchQty(3L, 5L)));
             when(orderStatsService.getTopProducts("7"))
                     .thenReturn(new OrderStatsService.TopProductsResult(
                             List.of(top), 1000L, 10L, 5L, 1));
@@ -754,14 +769,14 @@ class OrderControllerTest {
             assertThat(body.get("totalAllRevenue")).isEqualTo(1000L);
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> products = (List<Map<String, Object>>) body.get("topProducts");
-            assertThat(products.get(0)).containsEntry("totalRevenue", 500L);
+            assertThat(products.get(0)).containsEntry("totalRevenue", 500L).containsKey("branches");
         }
 
         @Test
         @DisplayName("✅ หน้าร้าน (ไม่ใช่แอดมิน) → เห็นสินค้าขายดี แต่ไม่เห็นยอดขาย")
         void public_hidesRevenue() {
             OrderStatsService.TopProduct top = new OrderStatsService.TopProduct(
-                    "Cake", "1 ปอนด์", "cake", 5L, 500L, 3L);
+                    "Cake", "1 ปอนด์", "cake", 5L, 500L, 3L, List.of(new OrderStatsService.BranchQty(3L, 5L)));
             when(orderStatsService.getTopProducts("7"))
                     .thenReturn(new OrderStatsService.TopProductsResult(
                             List.of(top), 1000L, 10L, 5L, 1));
@@ -772,7 +787,7 @@ class OrderControllerTest {
             assertThat(body).doesNotContainKey("totalAllRevenue");
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> products = (List<Map<String, Object>>) body.get("topProducts");
-            assertThat(products.get(0)).containsEntry("productName", "Cake").doesNotContainKey("totalRevenue");
+            assertThat(products.get(0)).containsEntry("productName", "Cake").doesNotContainKeys("totalRevenue", "branches");
         }
 
         @Test

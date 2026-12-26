@@ -1,11 +1,13 @@
 package com.app.my_project.dto.response;
 
 import com.app.my_project.entity.TableReservationEntity;
+import com.app.my_project.service.StoreBranchService;
 import com.fasterxml.jackson.annotation.JsonFormat;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Map;
 
 /**
  * Response DTO — ทดแทน toMap() helper เดิม
@@ -19,6 +21,8 @@ import java.time.LocalTime;
 public record ReservationResponse(
         Long id,
         String email,
+        Long branchId,
+        String branchName,
         String tableNo,
 
         @JsonFormat(pattern = "yyyy-MM-dd")
@@ -41,10 +45,12 @@ public record ReservationResponse(
         LocalDateTime updatedAt
 ) {
     /** แปลง entity → response DTO */
-    public static ReservationResponse from(TableReservationEntity r) {
+    public static ReservationResponse from(TableReservationEntity r, Map<Long, String> branchNames) {
         return new ReservationResponse(
                 r.getId(),
                 r.getEmail(),
+                r.getBranchId(),
+                StoreBranchService.displayName(branchNames, r.getBranchId()),
                 r.getTableNo(),
                 r.getReservationDate(),
                 r.getReservationTime(),

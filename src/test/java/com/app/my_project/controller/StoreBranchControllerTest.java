@@ -2,6 +2,7 @@ package com.app.my_project.controller;
 
 import com.app.my_project.entity.StoreBranchEntity;
 import com.app.my_project.service.JwtService;
+import com.app.my_project.service.StockService;
 import com.app.my_project.service.StoreBranchService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,8 @@ class StoreBranchControllerTest {
 
     @Mock
     private JwtService jwtService;
+    @Mock
+    private StockService stock;
 
     @InjectMocks
     private StoreBranchController controller;
@@ -196,5 +199,15 @@ class StoreBranchControllerTest {
 
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(res.getBody()).containsEntry("success", true);
+    }
+
+    @Test
+    @DisplayName("DELETE: ยังมีสต็อกอยู่ → 409 ไม่ลบ (ของจะหายจากระบบ)")
+    void deleteWithStock() {
+        when(jwtService.isAdmin(AUTH)).thenReturn(true);
+        when(stock.piecesAt(3L)).thenReturn(12);
+
+        assertThat(controller.delete(3L, AUTH).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        verify(service, never()).delete(anyLong());
     }
 }

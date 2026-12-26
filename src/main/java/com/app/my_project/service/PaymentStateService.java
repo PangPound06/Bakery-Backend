@@ -347,12 +347,13 @@ public class PaymentStateService {
      * ผู้เรียกต้องผ่าน PaymentReconciler.settleAwaiting() ก่อนเสมอ
      * — intent ของทุกแถวที่ไม่ถูกล็อกถูกยกเลิกกับ Stripe แล้ว ลบหรือเขียนทับได้อย่างปลอดภัย
      *
+     * @param branchId สาขาที่จะทำ order รอบนี้ — ของเดิมคืนสาขาเดิม ของใหม่ตัดจากสาขานี้
      * @param locked id ของ order ที่ห้ามแตะ (จ่ายแล้ว / กำลังตัดเงิน / ถาม Stripe ไม่สำเร็จ)
      * @return แถวที่เขียนทับแล้ว หรือ null = ไม่มีแถวค้าง ให้ไปสร้างใหม่
      */
     @Transactional
     public OrderEntity prepareForNewIntent(String email, Set<Long> locked, List<CartLine> wanted,
-            double subtotal, double shipping, double total) {
+            double subtotal, double shipping, double total, Long branchId) {
 
         LocalDateTime cutoff = LocalDateTime.now().minus(UNPAID_TTL);
         List<OrderEntity> open = orderRepository.findByEmailAndPaymentStatus(email, AWAITING).stream()
@@ -374,6 +375,7 @@ public class PaymentStateService {
         // ── เขียนรายการใหม่ทับของเดิม ──
         returnReserved(keep);
         orderItemRepository.deleteByOrderId(keep.getId());
+        keep.setBranchId(branchId);
 
         for (CartLine line : wanted) {
             OrderItemEntity item = new OrderItemEntity();
@@ -388,7 +390,7 @@ public class PaymentStateService {
             item.setCancelledQty(0);
             orderItemRepository.save(item);
 
-            stockService.decreaseStock(line.productId(), line.rawQuantity());
+            stockService.decreaseStock(branchId, line.productId(), line.rawQuantity());
         }
 
         keep.setSubtotal(subtotal);
@@ -462,7 +464,7 @@ public class PaymentStateService {
                 .map(i -> new StockService.StockChange(i.getProductId(), i.getQuantity()))
                 .toList();
         if (!changes.isEmpty())
-            stockService.batchIncreaseStock(changes);
+            stockService.batchIncreaseStock(order.getBranchId(), changes);
     }
 
     private static boolean isDineInBill(OrderEntity order) {

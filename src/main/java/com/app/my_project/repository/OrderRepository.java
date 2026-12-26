@@ -57,11 +57,15 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long>, JpaSp
     @Query("update OrderEntity o set o.branchId = :branchId where o.id = :id")
     int assignBranch(@Param("id") Long id, @Param("branchId") Long branchId);
 
-    /** ย้ายสาขาเฉพาะตอนที่ยังอยู่ในสถานะที่ย้ายได้ — คืน 0 ถ้าสถานะเปลี่ยนไปแล้ว */
+    /**
+     * ย้ายสาขาเฉพาะตอนที่ยังอยู่ในสถานะที่ย้ายได้ และยังเป็นของสาขาเดิม (from, -1 = ไม่ระบุสาขา)
+     * คืน 0 ถ้าสถานะเปลี่ยนไปแล้วหรือมีคนย้ายไปก่อน — กันย้ายสต็อกซ้ำสองรอบ
+     */
     @Transactional
     @Modifying
     @Query("update OrderEntity o set o.branchId = :branchId "
-            + "where o.id = :id and o.paymentStatus = :paymentStatus and o.orderStatus in :statuses")
-    int moveBranch(@Param("id") Long id, @Param("branchId") Long branchId,
+            + "where o.id = :id and coalesce(o.branchId, -1L) = :from "
+            + "and o.paymentStatus = :paymentStatus and o.orderStatus in :statuses")
+    int moveBranch(@Param("id") Long id, @Param("from") Long from, @Param("branchId") Long branchId,
             @Param("paymentStatus") String paymentStatus, @Param("statuses") Collection<String> statuses);
 }

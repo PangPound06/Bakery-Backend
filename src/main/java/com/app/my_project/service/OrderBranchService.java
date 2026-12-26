@@ -7,9 +7,16 @@ import com.app.my_project.common.StaffRole;
 import com.app.my_project.entity.AdminEntity;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.entity.StoreBranchEntity;
+import com.app.my_project.repository.OrderItemRepository;
 import com.app.my_project.repository.OrderRepository;
+import com.app.my_project.service.StockService.Need;
+import com.app.my_project.service.StockService.Shortage;
+import com.app.my_project.service.StockService.StockChange;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -18,6 +25,7 @@ import java.util.Set;
  *
  * - Owner และพนักงานที่ยังไม่ระบุสาขา เห็นทุกสาขา
  * - พนักงานที่ประจำสาขา เห็นและจัดการได้เฉพาะสาขาตัวเอง + คำสั่งซื้อที่ไม่ระบุสาขา
+ * กติกาเดียวกันใช้กับรอบอาหารในครัว การจองโต๊ะ และการแก้สต็อก
  */
 @Service
 public class OrderBranchService {
@@ -25,16 +33,28 @@ public class OrderBranchService {
     /** ย้ายได้ก่อนออกส่งเท่านั้น */
     static final Set<String> MOVABLE_STATUSES = Set.of("pending", "confirmed", "preparing");
 
-    public enum MoveOutcome { OK, NOT_FOUND, NOT_DELIVERY, LOCKED, BRANCH_UNAVAILABLE }
+    public enum MoveOutcome { OK, NOT_FOUND, NOT_DELIVERY, LOCKED, BRANCH_UNAVAILABLE, OUT_OF_STOCK }
+
+    /** @param detail ของที่ขาด (เฉพาะ OUT_OF_STOCK) */
+    public record MoveResult(MoveOutcome outcome, String detail) {
+        static MoveResult of(MoveOutcome outcome) {
+            return new MoveResult(outcome, null);
+        }
+    }
 
     private final CurrentUser currentUser;
     private final OrderRepository orders;
+    private final OrderItemRepository items;
     private final StoreBranchService branches;
+    private final StockService stock;
 
-    public OrderBranchService(CurrentUser currentUser, OrderRepository orders, StoreBranchService branches) {
+    public OrderBranchService(CurrentUser currentUser, OrderRepository orders, OrderItemRepository items,
+            StoreBranchService branches, StockService stock) {
         this.currentUser = currentUser;
         this.orders = orders;
+        this.items = items;
         this.branches = branches;
+        this.stock = stock;
     }
 
     /**
@@ -68,27 +88,60 @@ public class OrderBranchService {
         return restrictedTo(auth).filter(own -> isOtherBranch(own, order)).isPresent();
     }
 
-    /** order ที่พนักงานสร้างเอง (POS) เป็นของสาขาที่พนักงานประจำ */
-    public void assignCreatorBranch(String auth, Long orderId) {
-        currentUser.admin(auth).map(AdminEntity::getBranchId)
-                .ifPresent(branchId -> orders.assignBranch(orderId, branchId));
+    /** เหมือน {@link #isOtherBranch(String, OrderEntity)} สำหรับข้อมูลที่รู้แค่รหัสสาขา (รอบอาหาร / การจอง) */
+    public boolean isOtherBranchId(String auth, Long branchId) {
+        return restrictedTo(auth).filter(own -> !OrderBranchFilter.staffOf(own).matches(branchId)).isPresent();
+    }
+
+    /**
+     * สาขาที่ขายหน้าร้าน (POS): พนักงานประจำสาขา = สาขาตัวเองเสมอ · คนอื่นใช้สาขาที่เลือกบนหน้าจอ
+     * ไม่ได้เลือก → สาขาประจำของ Owner → สาขาเดียวที่ร้านมี · ว่าง = ต้องให้เลือกก่อน
+     */
+    public Optional<Long> sellingBranch(String auth, Long requested) {
+        Optional<AdminEntity> admin = currentUser.admin(auth);
+        Optional<Long> own = admin.flatMap(OrderBranchService::assignedBranch);
+        if (own.isPresent())
+            return own;
+        if (requested != null)
+            return Optional.of(requested).filter(branches::isActive);
+        return admin.map(AdminEntity::getBranchId).or(() -> {
+            List<StoreBranchEntity> active = branches.listActive();
+            return active.size() == 1 ? Optional.of(active.get(0).getId()) : Optional.empty();
+        });
     }
 
     /**
      * ย้าย order จัดส่งไปให้สาขาอื่นทำ (ของหมด/งานล้น) — เฉพาะที่จ่ายแล้วและยังไม่ออกส่ง
+     * สาขาใหม่ต้องมีของครบ · ของที่จองไว้ย้ายตาม (คืนสาขาเดิม ตัดสาขาใหม่) ใน transaction เดียวกัน
      * มารับที่ร้านย้ายไม่ได้ เพราะลูกค้าเป็นคนเลือกสาขาเอง · ราคา เลขคำสั่งซื้อ และการจ่ายเงินไม่เปลี่ยน
      */
-    public MoveOutcome move(Long orderId, Long branchId) {
-        Optional<OrderEntity> order = orders.findById(orderId);
-        if (order.isEmpty())
-            return MoveOutcome.NOT_FOUND;
-        if (!Fulfillment.isHomeDelivery(order.get().getOrderType(), order.get().getFulfillment()))
-            return MoveOutcome.NOT_DELIVERY;
-        if (branchId == null || branches.findById(branchId).filter(StoreBranchEntity::isActive).isEmpty())
-            return MoveOutcome.BRANCH_UNAVAILABLE;
-        return orders.moveBranch(orderId, branchId, PaymentStateService.PAID, MOVABLE_STATUSES) > 0
-                ? MoveOutcome.OK
-                : MoveOutcome.LOCKED;
+    @Transactional
+    public MoveResult move(Long orderId, Long branchId) {
+        Optional<OrderEntity> found = orders.findById(orderId);
+        if (found.isEmpty())
+            return MoveResult.of(MoveOutcome.NOT_FOUND);
+        OrderEntity order = found.get();
+        if (!Fulfillment.isHomeDelivery(order.getOrderType(), order.getFulfillment()))
+            return MoveResult.of(MoveOutcome.NOT_DELIVERY);
+        if (!branches.isActive(branchId))
+            return MoveResult.of(MoveOutcome.BRANCH_UNAVAILABLE);
+        Long from = order.getBranchId();
+        if (Objects.equals(from, branchId))
+            return MoveResult.of(MoveOutcome.OK);
+
+        List<Need> needs = items.findByOrderId(orderId).stream()
+                .map(i -> new Need(i.getProductId(), i.getProductName(),
+                        i.getQuantity() - Objects.requireNonNullElse(i.getCancelledQty(), 0)))
+                .filter(n -> n.quantity() > 0)
+                .toList();
+        List<Shortage> missing = stock.shortages(branchId, needs);
+        if (!missing.isEmpty())
+            return new MoveResult(MoveOutcome.OUT_OF_STOCK, BranchPicker.text(missing));
+
+        if (orders.moveBranch(orderId, from == null ? -1L : from, branchId, PaymentStateService.PAID, MOVABLE_STATUSES) == 0)
+            return MoveResult.of(MoveOutcome.LOCKED);
+        stock.transfer(from, branchId, needs.stream().map(n -> new StockChange(n.productId(), n.quantity())).toList());
+        return MoveResult.of(MoveOutcome.OK);
     }
 
     private static boolean isOtherBranch(Long own, OrderEntity order) {

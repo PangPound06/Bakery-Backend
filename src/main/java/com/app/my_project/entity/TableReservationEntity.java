@@ -32,6 +32,8 @@ public class TableReservationEntity {
     private Long id;
 
     private String email;
+    /** สาขาของโต๊ะที่จอง — โต๊ะ 5 ของแต่ละสาขาเป็นคนละโต๊ะ */
+    private Long branchId;
     private String tableNo;
     private LocalDate reservationDate;
     private LocalTime reservationTime;
@@ -50,6 +52,14 @@ public class TableReservationEntity {
     private LocalDateTime updatedAt;
 
     // ===== Getters & Setters =====
+    public Long getBranchId() {
+        return branchId;
+    }
+
+    public void setBranchId(Long branchId) {
+        this.branchId = branchId;
+    }
+
     public Long getId() {
         return id;
     }

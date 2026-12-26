@@ -155,9 +155,16 @@ public class OrderController {
                 return ResponseEntity.status(403).body(resp);
             }
 
-            OrderEntity saved = orderService.createOrder(email, req);
-            if (admin)
-                orderBranches.assignCreatorBranch(auth, saved.getId());
+            // POS ตัดของจากสาขาที่ขาย — ต้องรู้สาขาก่อนเสมอ
+            Long branchId = null;
+            if (admin) {
+                Optional<Long> selling = orderBranches.sellingBranch(auth, asLong(body.get("branchId")));
+                if (selling.isEmpty())
+                    return ResponseEntity.badRequest().body(Map.of("error", "กรุณาเลือกสาขาที่ขาย"));
+                branchId = selling.get();
+            }
+
+            OrderEntity saved = orderService.createOrder(email, req, branchId);
             return ResponseEntity.ok(Map.of(
                     "success", true,
                     "orderId", saved.getId(),
@@ -333,13 +340,16 @@ public class OrderController {
         if (orderBranches.isOtherBranch(auth, id))
             return otherBranch();
 
-        return switch (orderBranches.move(id, asLong(body.get("branchId")))) {
+        OrderBranchService.MoveResult result = orderBranches.move(id, asLong(body.get("branchId")));
+        return switch (result.outcome()) {
             case OK -> ResponseEntity.ok(Map.of("success", true));
             case NOT_FOUND -> ResponseEntity.notFound().build();
             case NOT_DELIVERY -> ResponseEntity.badRequest()
                     .body(Map.of("error", "ย้ายสาขาได้เฉพาะออเดอร์จัดส่ง (มารับที่ร้าน ลูกค้าเป็นคนเลือกสาขาเอง)"));
             case BRANCH_UNAVAILABLE -> ResponseEntity.badRequest()
                     .body(Map.of("error", "สาขานี้ปิดใช้งานหรือถูกลบไปแล้ว"));
+            case OUT_OF_STOCK -> ResponseEntity.status(409)
+                    .body(Map.of("error", "สาขานี้มีของไม่พอ: " + result.detail()));
             case LOCKED -> ResponseEntity.status(409)
                     .body(Map.of("error", "ย้ายได้เฉพาะออเดอร์ที่ชำระเงินแล้วและยังไม่ออกส่ง"));
         };
@@ -501,6 +511,7 @@ public class OrderController {
         boolean admin = currentUser.isAdmin(auth);
         OrderStatsService.TopProductsResult result = orderStatsService.getTopProducts(days);
 
+        Map<Long, String> branchNames = admin ? storeBranches.names() : Map.of();
         List<Map<String, Object>> top = new ArrayList<>();
         for (OrderStatsService.TopProduct p : result.topProducts()) {
             Map<String, Object> m = new HashMap<>();
@@ -511,6 +522,7 @@ public class OrderController {
             m.put("orderCount", p.orderCount());
             if (admin) {
                 m.put("totalRevenue", p.totalRevenue());
+                m.put("branches", branchQuantities(p, branchNames));
             }
             top.add(m);
         }
@@ -529,6 +541,17 @@ public class OrderController {
     // ═════════════════════════════════════════════════════════════════
     // HELPERS
     // ═════════════════════════════════════════════════════════════════
+
+    /** ขายจากสาขาไหนเท่าไหร่ (มากไปน้อย) — branchName null = ไม่ระบุสาขา */
+    private static List<Map<String, Object>> branchQuantities(OrderStatsService.TopProduct p, Map<Long, String> names) {
+        return p.byBranch().stream().map(b -> {
+            Map<String, Object> m = new HashMap<>();
+            m.put("branchId", b.branchId());
+            m.put("branchName", StoreBranchService.displayName(names, b.branchId()));
+            m.put("qty", b.qty());
+            return m;
+        }).toList();
+    }
 
     /**
      * { success, order, items } — order มียอดที่คืนเงินไปแล้วด้วย (ใช้เฉพาะหน้ารายละเอียด กัน N+1)

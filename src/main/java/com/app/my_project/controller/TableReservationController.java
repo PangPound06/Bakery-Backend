@@ -1,7 +1,10 @@
 package com.app.my_project.controller;
 
 import com.app.my_project.service.FinishedRecordsCleaner;
+import com.app.my_project.service.OrderBranchService;
+import com.app.my_project.service.StoreBranchService;
 import com.app.my_project.common.ApiResponse;
+import com.app.my_project.common.OrderBranchFilter;
 import com.app.my_project.dto.request.CreateReservationRequest;
 import com.app.my_project.dto.request.UpdateReservationStatusRequest;
 import com.app.my_project.dto.response.ReservationResponse;
@@ -43,15 +46,34 @@ public class TableReservationController {
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final TableReservationRepository reservationRepository;
+    private final StoreBranchService branches;
+    private final OrderBranchService branchAccess;
 
-    public TableReservationController(TableReservationRepository reservationRepository) {
+    public TableReservationController(TableReservationRepository reservationRepository, StoreBranchService branches,
+            OrderBranchService branchAccess) {
         this.reservationRepository = reservationRepository;
+        this.branches = branches;
+        this.branchAccess = branchAccess;
     }
 
     // ─── Helper
     private String getCurrentEmail() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null ? auth.getName() : null;
+    }
+
+    private ReservationResponse toResponse(TableReservationEntity r) {
+        return ReservationResponse.from(r, branches.names());
+    }
+
+    /** ทั้งรายการ — ดึงชื่อสาขาครั้งเดียว */
+    private List<ReservationResponse> toResponses(List<TableReservationEntity> rows) {
+        Map<Long, String> names = branches.names();
+        return rows.stream().map(r -> ReservationResponse.from(r, names)).toList();
+    }
+
+    private static ResponseEntity<Map<String, Object>> otherBranch() {
+        return ApiResponse.error(HttpStatus.FORBIDDEN, "การจองนี้เป็นของสาขาอื่น");
     }
 
     private boolean isAdmin() {
@@ -90,9 +112,12 @@ public class TableReservationController {
                 return ApiResponse.badRequest("กรุณาเลือกเวลาเป็นทุก " + SLOT_MINUTES + " นาที");
             }
 
-            // เช็คโต๊ะว่าง
+            if (!branches.isActive(req.branchId()))
+                return ApiResponse.badRequest("สาขานี้ปิดรับจองอยู่ กรุณาเลือกสาขาอื่น");
+
+            // เช็คโต๊ะว่าง (โต๊ะเลขเดียวกันของคนละสาขาจองพร้อมกันได้)
             List<TableReservationEntity> conflicts = reservationRepository.findConflicting(
-                    req.tableNo(), req.reservationDate(), req.reservationTime());
+                    req.branchId(), req.tableNo(), req.reservationDate(), req.reservationTime());
             if (!conflicts.isEmpty()) {
                 return ApiResponse.error(HttpStatus.CONFLICT,
                         "โต๊ะ " + req.tableNo() + " ถูกจองในช่วงเวลานี้แล้ว กรุณาเลือกเวลาอื่น");
@@ -101,6 +126,7 @@ public class TableReservationController {
             // ── สร้าง entity จาก DTO ──
             TableReservationEntity reservation = new TableReservationEntity();
             reservation.setEmail(email);
+            reservation.setBranchId(req.branchId());
             reservation.setTableNo(req.tableNo());
             reservation.setReservationDate(req.reservationDate());
             reservation.setReservationTime(req.reservationTime());
@@ -118,7 +144,7 @@ public class TableReservationController {
             // ── Return DTO ──
             Map<String, Object> data = new HashMap<>();
             data.put("reservationCode", saved.getReservationCode());
-            data.put("reservation", ReservationResponse.from(saved));
+            data.put("reservation", toResponse(saved));
             return ApiResponse.ok("จองโต๊ะสำเร็จ", data);
 
         } catch (Exception e) {
@@ -135,12 +161,8 @@ public class TableReservationController {
             return ApiResponse.unauthorized();
 
         try {
-            List<ReservationResponse> list = reservationRepository
-                    .findByEmailOrderByReservationDateDescReservationTimeDesc(email)
-                    .stream()
-                    .map(ReservationResponse::from)
-                    .toList();
-            return ResponseEntity.ok(list);
+            return ResponseEntity.ok(toResponses(
+                    reservationRepository.findByEmailOrderByReservationDateDescReservationTimeDesc(email)));
         } catch (Exception e) {
             log.error("Failed to get reservations for email={}", email, e);
             return ApiResponse.serverError("เกิดข้อผิดพลาด: " + e.getMessage());
@@ -149,7 +171,8 @@ public class TableReservationController {
 
     // 3. USER — ยกเลิกการจองของตัวเอง (หรือ admin)
     @PutMapping("/{id}/cancel")
-    public ResponseEntity<?> cancelReservation(@PathVariable Long id) {
+    public ResponseEntity<?> cancelReservation(@PathVariable Long id,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         String email = getCurrentEmail();
         if (email == null)
             return ApiResponse.unauthorized();
@@ -164,6 +187,8 @@ public class TableReservationController {
             if (!reservation.getEmail().equals(email) && !isAdmin()) {
                 return ApiResponse.error(HttpStatus.FORBIDDEN, "คุณไม่มีสิทธิ์ยกเลิกการจองนี้");
             }
+            if (branchAccess.isOtherBranchId(auth, reservation.getBranchId()))
+                return otherBranch();
             if ("cancelled".equals(reservation.getStatus())) {
                 return ApiResponse.badRequest("การจองนี้ถูกยกเลิกแล้ว");
             }
@@ -176,7 +201,7 @@ public class TableReservationController {
             reservationRepository.save(reservation);
 
             return ApiResponse.ok("ยกเลิกการจองสำเร็จ",
-                    Map.of("reservation", ReservationResponse.from(reservation)));
+                    Map.of("reservation", toResponse(reservation)));
 
         } catch (Exception e) {
             log.error("Failed to cancel reservation id={}", id, e);
@@ -186,8 +211,11 @@ public class TableReservationController {
 
     // 4. ADMIN — ดูการจองทั้งหมด (กรองตามวันได้)
     @GetMapping("/admin/all")
-    public ResponseEntity<?> getAllReservations(@RequestParam(required = false) String date) {
-        if (!isAdmin())
+    public ResponseEntity<?> getAllReservations(@RequestParam(required = false) String date,
+            @RequestParam(required = false) String branch,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        Optional<OrderBranchFilter> scope = branchAccess.filterFor(auth, branch);
+        if (!isAdmin() || scope.isEmpty())
             return ApiResponse.forbidden();
 
         try {
@@ -198,8 +226,8 @@ public class TableReservationController {
             } else {
                 entities = reservationRepository.findAllByOrderByReservationDateDescReservationTimeDesc();
             }
-            List<ReservationResponse> list = entities.stream().map(ReservationResponse::from).toList();
-            return ResponseEntity.ok(list);
+            return ResponseEntity.ok(toResponses(
+                    entities.stream().filter(r -> scope.get().matches(r.getBranchId())).toList()));
         } catch (Exception e) {
             log.error("Failed to get all reservations date={}", date, e);
             return ApiResponse.serverError("เกิดข้อผิดพลาด: " + e.getMessage());
@@ -210,7 +238,8 @@ public class TableReservationController {
     @PutMapping("/admin/{id}/status")
     public ResponseEntity<?> updateStatus(
             @PathVariable Long id,
-            @Valid @RequestBody UpdateReservationStatusRequest request) {
+            @Valid @RequestBody UpdateReservationStatusRequest request,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!isAdmin())
             return ApiResponse.forbidden();
 
@@ -220,12 +249,14 @@ public class TableReservationController {
                 return ApiResponse.notFound("ไม่พบการจองนี้");
 
             TableReservationEntity reservation = opt.get();
+            if (branchAccess.isOtherBranchId(auth, reservation.getBranchId()))
+                return otherBranch();
             reservation.setStatus(request.status());
             reservation.setUpdatedAt(LocalDateTime.now());
             reservationRepository.save(reservation);
 
             return ApiResponse.ok("อัปเดตสถานะสำเร็จ",
-                    Map.of("reservation", ReservationResponse.from(reservation)));
+                    Map.of("reservation", toResponse(reservation)));
 
         } catch (Exception e) {
             log.error("Failed to update reservation status id={}", id, e);
@@ -235,13 +266,14 @@ public class TableReservationController {
 
     // 6. PUBLIC — ดูช่วงเวลาว่างของโต๊ะ
     @GetMapping("/availability")
-    public ResponseEntity<?> getAvailability(@RequestParam String tableNo,
+    public ResponseEntity<?> getAvailability(@RequestParam Long branchId,
+            @RequestParam String tableNo,
             @RequestParam String date) {
         try {
             LocalDate targetDate = LocalDate.parse(date, DateTimeFormatter.ISO_LOCAL_DATE);
 
             List<TableReservationEntity> booked = reservationRepository
-                    .findByTableNoAndReservationDateOrderByReservationTimeAsc(tableNo, targetDate);
+                    .findByBranchIdAndTableNoAndReservationDateOrderByReservationTimeAsc(branchId, tableNo, targetDate);
 
             Set<LocalTime> bookedTimes = new HashSet<>();
             for (TableReservationEntity r : booked) {
@@ -261,6 +293,7 @@ public class TableReservationController {
             }
 
             return ResponseEntity.ok(Map.of(
+                    "branchId", branchId,
                     "tableNo", tableNo,
                     "date", date,
                     "slots", slots));
@@ -284,7 +317,8 @@ public class TableReservationController {
     @PutMapping("/admin/{id}")
     public ResponseEntity<?> updateReservation(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> request) {
+            @RequestBody Map<String, Object> request,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!isAdmin())
             return ApiResponse.forbidden();
 
@@ -294,6 +328,8 @@ public class TableReservationController {
                 return ApiResponse.notFound("ไม่พบการจองนี้");
 
             TableReservationEntity r = opt.get();
+            if (branchAccess.isOtherBranchId(auth, r.getBranchId()))
+                return otherBranch();
 
             // ── Parse และ update fields ที่ส่งมา ──
             if (request.containsKey("tableNo")) {
@@ -337,7 +373,7 @@ public class TableReservationController {
 
             // ── ตรวจ conflict (ถ้าเปลี่ยน table/date/time) ──
             List<TableReservationEntity> conflicts = reservationRepository.findConflicting(
-                    r.getTableNo(), r.getReservationDate(), r.getReservationTime());
+                    r.getBranchId(), r.getTableNo(), r.getReservationDate(), r.getReservationTime());
             // ไม่นับตัวเอง
             boolean hasConflict = conflicts.stream().anyMatch(c -> !c.getId().equals(id));
             if (hasConflict) {
@@ -349,7 +385,7 @@ public class TableReservationController {
             reservationRepository.save(r);
 
             return ApiResponse.ok("แก้ไขข้อมูลสำเร็จ",
-                    Map.of("reservation", toMap(r)));
+                    Map.of("reservation", toResponse(r)));
 
         } catch (Exception e) {
             log.error("Failed to update reservation id={}", id, e);
@@ -363,56 +399,35 @@ public class TableReservationController {
     // 9. ADMIN — ลบการจองที่จบแล้วทั้งหมด (เสร็จสิ้น + ยกเลิก) ไม่ให้ข้อมูลค้างในฐานข้อมูล
     //    การจองที่ยังรอยืนยัน/ยืนยันแล้วไม่ถูกแตะ
     @DeleteMapping("/admin/finished")
-    public ResponseEntity<?> deleteFinishedReservations() {
+    public ResponseEntity<?> deleteFinishedReservations(
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!isAdmin())
             return ApiResponse.forbidden();
-        int deleted = reservationRepository.deleteByStatuses(FINISHED_STATUSES);
+        int deleted = branchAccess.restrictedTo(auth)
+                .map(own -> reservationRepository.deleteByStatusesInBranch(FINISHED_STATUSES, own))
+                .orElseGet(() -> reservationRepository.deleteByStatuses(FINISHED_STATUSES));
         log.info("Admin ลบการจองที่จบแล้ว {} รายการ", deleted);
         return ApiResponse.ok(Map.of("deleted", deleted));
     }
 
     // 8. ADMIN — ลบการจอง (hard delete)
     @DeleteMapping("/admin/{id}")
-    public ResponseEntity<?> deleteReservation(@PathVariable Long id) {
+    public ResponseEntity<?> deleteReservation(@PathVariable Long id,
+            @RequestHeader(value = "Authorization", required = false) String auth) {
         if (!isAdmin())
             return ApiResponse.forbidden();
 
         try {
-            if (!reservationRepository.existsById(id)) {
+            Optional<TableReservationEntity> found = reservationRepository.findById(id);
+            if (found.isEmpty())
                 return ApiResponse.notFound("ไม่พบการจองนี้");
-            }
+            if (branchAccess.isOtherBranchId(auth, found.get().getBranchId()))
+                return otherBranch();
             reservationRepository.deleteById(id);
             return ApiResponse.ok("ลบการจองสำเร็จ");
         } catch (Exception e) {
             log.error("Failed to delete reservation id={}", id, e);
             return ApiResponse.serverError("เกิดข้อผิดพลาด: " + e.getMessage());
         }
-    }
-
-    // ─── Helper: แปลง entity → Map
-    private Map<String, Object> toMap(TableReservationEntity r) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", r.getId());
-        m.put("email", r.getEmail());
-        m.put("tableNo", r.getTableNo());
-        m.put("reservationDate", r.getReservationDate() != null
-                ? r.getReservationDate().format(DateTimeFormatter.ISO_LOCAL_DATE)
-                : null);
-        m.put("reservationTime", r.getReservationTime() != null
-                ? r.getReservationTime().format(TIME_FMT)
-                : null);
-        m.put("partySize", r.getPartySize());
-        m.put("customerName", r.getCustomerName());
-        m.put("customerPhone", r.getCustomerPhone());
-        m.put("note", r.getNote());
-        m.put("status", r.getStatus());
-        m.put("reservationCode", r.getReservationCode());
-        m.put("createdAt", r.getCreatedAt() != null
-                ? r.getCreatedAt().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                : null);
-        m.put("updatedAt", r.getUpdatedAt() != null
-                ? r.getUpdatedAt().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                : null);
-        return m;
     }
 }

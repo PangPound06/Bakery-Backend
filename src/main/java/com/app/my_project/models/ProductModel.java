@@ -1,6 +1,12 @@
 package com.app.my_project.models;
 
+import java.util.List;
+
 public class ProductModel {
+
+    public record BranchStock(Long branchId, String branchName, int quantity) {
+    }
+
     private Long id;
     private String name;
     private Double price;
@@ -14,6 +20,8 @@ public class ProductModel {
     private Long stockQuantity;
     private Boolean isAvailable;
     private String options;
+    /** สต็อกแยกสาขา — มีค่าเฉพาะตอนขอด้วย branch=all (หน้าจัดการสินค้า) · สินค้าทำสด = ว่าง */
+    private List<BranchStock> branchStocks;
 
     // Constructor ใหม่
     public ProductModel(Long id, String name, Double price, String category,
@@ -39,6 +47,14 @@ public class ProductModel {
     }
 
     // Getters & Setters
+    public List<BranchStock> getBranchStocks() {
+        return branchStocks;
+    }
+
+    public void setBranchStocks(List<BranchStock> branchStocks) {
+        this.branchStocks = branchStocks;
+    }
+
     public Long getId() {
         return id;
     }

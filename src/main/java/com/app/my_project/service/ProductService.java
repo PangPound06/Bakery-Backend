@@ -7,7 +7,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import javax.sql.DataSource;
@@ -16,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import com.app.my_project.common.ProductStock;
 import com.app.my_project.models.ProductModel;
 import com.app.my_project.models.ProductRequest;
 
@@ -24,28 +27,64 @@ import com.app.my_project.models.ProductRequest;
  * รวม raw JDBC ทั้งหมดไว้ที่นี่ ทำให้ controller บางและทดสอบ unit ได้ง่าย
  * เมื่อเกิด SQLException จะ wrap เป็น RuntimeException เพื่อให้ชั้น controller
  * แปลงเป็น HTTP 500 ได้สม่ำเสมอ
+ *
+ * สต็อกแยกตามสาขา (BUSINESS_RULES.md ข้อ 16) — ทุกเมธอดที่อ่านรับ branch:
+ * ไม่ส่ง = จำนวนที่ลูกค้าออนไลน์สั่งได้ในหนึ่ง order · "all" = ยอดรวม + แยกรายสาขา · id = ของสาขานั้น
  */
 @Service
 public class ProductService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductService.class);
 
-    private final DataSource dataSource;
+    private static final String ALL_BRANCHES = "all";
 
-    public ProductService(DataSource dataSource) {
+    private final DataSource dataSource;
+    private final StockService stockService;
+
+    public ProductService(DataSource dataSource, StockService stockService) {
         this.dataSource = dataSource;
+        this.stockService = stockService;
     }
 
     // ✅ SQL SELECT พื้นฐานที่ JOIN กับ tb_categories
     private static final String BASE_SELECT = "SELECT p.id, p.name, p.price, p.category_id, p.image, p.type, p.description, "
             +
-            "p.\"stockQuantity\", p.\"isAvailable\", p.options, " +
+            "%s AS \"stockQuantity\", p.\"isAvailable\", p.options, " +
             "c.slug AS cat_slug, c.name AS cat_name, c.icon AS cat_icon " +
             "FROM tb_products p " +
             "LEFT JOIN tb_categories c ON p.category_id = c.id ";
 
+    private static String select(String branch) {
+        return BASE_SELECT.formatted(ALL_BRANCHES.equalsIgnoreCase(branch)
+                ? "p.\"stockQuantity\""
+                : ProductStock.sellableSql(parseId(branch)));
+    }
+
+    private static Long parseId(String branch) {
+        try {
+            return branch == null || branch.isBlank() ? null : Long.valueOf(branch.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** เติมจำนวนรายสาขาให้สินค้าที่นับสต็อก (query เดียวทั้งรายการ) */
+    private void attachBranchStocks(Connection conn, List<ProductModel> products) throws SQLException {
+        Map<Long, List<ProductModel.BranchStock>> byProduct = new HashMap<>();
+        String sql = "SELECT bs.product_id, bs.branch_id, b.name, bs.quantity FROM tb_branch_stock bs "
+                + "JOIN tb_store_branch b ON b.id = bs.branch_id ORDER BY b.sort_order, b.id";
+        try (PreparedStatement stmt = conn.prepareStatement(sql); ResultSet rs = stmt.executeQuery()) {
+            while (rs.next())
+                byProduct.computeIfAbsent(rs.getLong("product_id"), k -> new ArrayList<>())
+                        .add(new ProductModel.BranchStock(rs.getLong("branch_id"), rs.getString("name"),
+                                rs.getInt("quantity")));
+        }
+        products.forEach(p -> p.setBranchStocks(byProduct.getOrDefault(p.getId(), List.of())));
+    }
+
     // ✅ Helper: สร้าง ProductModel จาก ResultSet
     private ProductModel mapProduct(ResultSet rs) throws SQLException {
+        long stock = rs.getLong("stockQuantity");
         return new ProductModel(
                 rs.getLong("id"),
                 rs.getString("name"),
@@ -57,19 +96,21 @@ public class ProductService {
                 rs.getString("image"),
                 rs.getString("type"),
                 rs.getString("description"),
-                rs.getLong("stockQuantity"),
-                rs.getBoolean("isAvailable"),
+                stock,
+                rs.getBoolean("isAvailable") && stock > 0,
                 rs.getString("options"));
     }
 
-    public List<ProductModel> getAll() {
-        String sql = BASE_SELECT + "ORDER BY p.id ASC";
+    public List<ProductModel> getAll(String branch) {
+        String sql = select(branch) + "ORDER BY p.id ASC";
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement stmt = conn.prepareStatement(sql);
                 ResultSet rs = stmt.executeQuery()) {
             List<ProductModel> products = new ArrayList<>();
             while (rs.next())
                 products.add(mapProduct(rs));
+            if (ALL_BRANCHES.equalsIgnoreCase(branch))
+                attachBranchStocks(conn, products);
             return products;
         } catch (SQLException e) {
             log.error("getAll error", e);
@@ -77,8 +118,8 @@ public class ProductService {
         }
     }
 
-    public Optional<ProductModel> getById(Long id) {
-        String sql = BASE_SELECT + "WHERE p.id = ?";
+    public Optional<ProductModel> getById(Long id, String branch) {
+        String sql = select(branch) + "WHERE p.id = ?";
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, id);
@@ -93,8 +134,8 @@ public class ProductService {
         }
     }
 
-    public List<ProductModel> getByCategory(String category) {
-        String sql = BASE_SELECT + "WHERE LOWER(c.slug) = LOWER(?) ORDER BY p.id ASC";
+    public List<ProductModel> getByCategory(String category, String branch) {
+        String sql = select(branch) + "WHERE LOWER(c.slug) = LOWER(?) ORDER BY p.id ASC";
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, category);
@@ -126,12 +167,22 @@ public class ProductService {
 
     /** @return id ของสินค้าที่เพิ่ง insert, หรือ null ถ้าไม่สำเร็จ */
     public Long create(ProductRequest request) {
+        Long id = insert(request);
+        if (id != null)
+            applyNewStock(id, request);
+        return id;
+    }
+
+    private Long insert(ProductRequest request) {
         try (Connection conn = dataSource.getConnection()) {
             Long categoryId = resolveCategoryId(conn, request);
             String sql = "INSERT INTO tb_products (name, price, category, category_id, image, type, description, " +
-                    "\"stockQuantity\", \"isAvailable\", options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    "options, \"stockQuantity\", \"isAvailable\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             try (PreparedStatement stmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
                 bindProductParams(stmt, request, categoryId);
+                boolean fresh = isFresh(request);
+                stmt.setLong(9, fresh ? ProductStock.FRESH : 0L); // นับสต็อก: applyNewStock เติมให้หลังได้ id
+                stmt.setBoolean(10, fresh);
                 int affectedRows = stmt.executeUpdate();
                 if (affectedRows > 0) {
                     try (ResultSet generatedKeys = stmt.getGeneratedKeys()) {
@@ -152,17 +203,48 @@ public class ProductService {
         try (Connection conn = dataSource.getConnection()) {
             Long categoryId = resolveCategoryId(conn, request);
             String sql = "UPDATE tb_products SET name = ?, price = ?, category = ?, category_id = ?, " +
-                    "image = ?, type = ?, description = ?, \"stockQuantity\" = ?, \"isAvailable\" = ?, options = ? " +
+                    "image = ?, type = ?, description = ?, options = ? " +
                     "WHERE id = ?";
             try (PreparedStatement stmt = conn.prepareStatement(sql)) {
                 bindProductParams(stmt, request, categoryId);
-                stmt.setLong(11, id);
-                return stmt.executeUpdate() > 0;
+                stmt.setLong(9, id);
+                if (stmt.executeUpdate() == 0)
+                    return false;
             }
         } catch (SQLException e) {
             log.error("update error", e);
             throw new RuntimeException(e.getMessage(), e);
         }
+        applyChangedStock(id, request);
+        return true;
+    }
+
+    private static boolean isFresh(ProductRequest r) {
+        return r.getStockQuantity() != null && r.getStockQuantity() == ProductStock.FRESH;
+    }
+
+    private void applyNewStock(Long id, ProductRequest r) {
+        if (isFresh(r))
+            return;
+        setBranchStocks(id, r);
+        // ไม่ได้แยกสาขามา → เป็นของสาขาแรก
+        if (r.getBranchStocks().isEmpty() && r.getStockQuantity() != null)
+            stockService.setStock(null, id, r.getStockQuantity().intValue());
+    }
+
+    /** ไม่ส่ง stockQuantity มา = ไม่เปลี่ยนชนิดสต็อก */
+    private void applyChangedStock(Long id, ProductRequest r) {
+        if (isFresh(r)) {
+            stockService.markFresh(id);
+            return;
+        }
+        if (r.getStockQuantity() != null)
+            stockService.markCounted(id);
+        setBranchStocks(id, r);
+    }
+
+    private void setBranchStocks(Long id, ProductRequest r) {
+        r.getBranchStocks().forEach(s -> stockService.setStock(s.branchId(), id, s.quantity() == null ? 0 : s.quantity()));
     }
 
     /** @return true ถ้ามีแถวถูกลบ */
@@ -171,7 +253,10 @@ public class ProductService {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, id);
-            return stmt.executeUpdate() > 0;
+            boolean deleted = stmt.executeUpdate() > 0;
+            if (deleted)
+                stockService.forget(id);
+            return deleted;
         } catch (SQLException e) {
             log.error("delete error", e);
             throw new RuntimeException(e.getMessage(), e);
@@ -196,7 +281,7 @@ public class ProductService {
         return categoryId;
     }
 
-    /** bind พารามิเตอร์ 1..10 ตามลำดับคอลัมน์ (ใช้ร่วมกันทั้ง insert และ update) */
+    /** bind พารามิเตอร์ 1..8 ตามลำดับคอลัมน์ (ใช้ร่วมกันทั้ง insert และ update) */
     private void bindProductParams(PreparedStatement stmt, ProductRequest r, Long categoryId) throws SQLException {
         stmt.setString(1, r.getName());
         stmt.setDouble(2, r.getPrice() != null ? r.getPrice() : 0.0);
@@ -208,8 +293,6 @@ public class ProductService {
         stmt.setString(5, r.getImage() != null ? r.getImage() : "");
         stmt.setString(6, r.getType() != null ? r.getType() : "");
         stmt.setString(7, r.getDescription() != null ? r.getDescription() : "");
-        stmt.setLong(8, r.getStockQuantity() != null ? r.getStockQuantity() : 0L);
-        stmt.setBoolean(9, r.getIsAvailable() != null ? r.getIsAvailable() : true);
-        stmt.setString(10, r.getOptions());
+        stmt.setString(8, r.getOptions());
     }
 }

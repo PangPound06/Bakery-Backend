@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.sql.Timestamp;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +54,7 @@ public class OrderStatsService {
             ") " +
             "SELECT line.product_name, line.price, line.selected_option, " +
             "  line.remaining_raw AS quantity, " +
-            "  o.created_at, o.subtotal, " +
+            "  o.created_at, o.subtotal, o.branch_id, " +
             "  COALESCE(p.category, 'unknown') as category, " +
             // ✅ window function — คำนวณ order_items_total ต่อ order ใน pass เดียว
             //    (แทน correlated subquery ที่รันซ้ำต่อแถว)
@@ -93,6 +94,7 @@ public class OrderStatsService {
 
         // Aggregation: group โดยใช้ key = productName|||selectedOption|||category
         Map<String, long[]> grouped = new LinkedHashMap<>(); // [qty, revenue, orderCount]
+        Map<String, Map<Long, Long>> qtyByBranch = new HashMap<>(); // key → (สาขา → จำนวน) · null = ไม่ระบุสาขา
 
         for (Map<String, Object> row : rows) {
             // Filter ตาม cutoff date
@@ -124,6 +126,10 @@ public class OrderStatsService {
             data[0] += displayQty;
             data[1] += revenue;
             data[2] += 1;
+
+            Object branch = row.get("branch_id");
+            qtyByBranch.computeIfAbsent(key, k -> new HashMap<>())
+                    .merge(branch == null ? null : ((Number) branch).longValue(), (long) displayQty, Long::sum);
         }
 
         // Total summary
@@ -142,7 +148,8 @@ public class OrderStatsService {
                             parts.length > 2 ? parts[2] : "unknown",
                             entry.getValue()[0],
                             entry.getValue()[1],
-                            entry.getValue()[2]
+                            entry.getValue()[2],
+                            byBranch(qtyByBranch.get(entry.getKey()))
                     );
                 })
                 .toList();
@@ -150,6 +157,13 @@ public class OrderStatsService {
         return new TopProductsResult(
                 topList, totalRevenue, totalQty, totalOrders, grouped.size()
         );
+    }
+
+    private static List<BranchQty> byBranch(Map<Long, Long> qty) {
+        return qty.entrySet().stream()
+                .map(e -> new BranchQty(e.getKey(), e.getValue()))
+                .sorted((a, b) -> Long.compare(b.qty(), a.qty()))
+                .toList();
     }
 
     // ─── Helpers (package-private สำหรับ test) ────────────────────
@@ -187,13 +201,17 @@ public class OrderStatsService {
 
     // ─── DTOs ──────────────────────────────────────────────────────
 
+    /** จำนวนที่ขายจากสาขาหนึ่ง (branchId null = ไม่ระบุสาขา) */
+    public record BranchQty(Long branchId, long qty) {}
+
     public record TopProduct(
             String productName,
             String selectedOption,
             String category,
             long totalQty,
             long totalRevenue,
-            long orderCount
+            long orderCount,
+            List<BranchQty> byBranch
     ) {}
 
     public record TopProductsResult(

@@ -256,7 +256,7 @@ public class CancelRequestService {
             restoreAll(order);
             order.setOrderStatus("cancelled");
         } else {
-            restorePartial(lines);
+            restorePartial(order, lines);
             // ยอดใน DB ต้องสะท้อนของที่ยังต้องส่งจริง ไม่งั้นใบเสร็จกับรายงานจะโกหก
             recalculateAfterPartialCancel(order);
             // ยังมีของเหลือต้องส่ง → กลับไปสถานะเดิมก่อนยื่นคำขอ
@@ -441,7 +441,7 @@ public class CancelRequestService {
                     "UPDATE tb_order_items SET cancelled_qty = quantity WHERE id = ?", oi.getId());
         }
         if (!changes.isEmpty())
-            stockService.batchIncreaseStock(changes);
+            stockService.batchIncreaseStock(order.getBranchId(), changes);
     }
 
     /**
@@ -469,7 +469,7 @@ public class CancelRequestService {
                 order.getId(), order.getSubtotal(), order.getTotal());
     }
 
-    private void restorePartial(List<ResolvedLine> lines) {
+    private void restorePartial(OrderEntity order, List<ResolvedLine> lines) {
         List<StockService.StockChange> changes = new ArrayList<>();
         for (ResolvedLine l : lines) {
             changes.add(new StockService.StockChange(l.productId(), l.rawQuantity()));
@@ -478,7 +478,7 @@ public class CancelRequestService {
                     l.rawQuantity(), l.orderItemId());
         }
         if (!changes.isEmpty())
-            stockService.batchIncreaseStock(changes);
+            stockService.batchIncreaseStock(order.getBranchId(), changes);
     }
 
     private Map<String, Object> loadRequest(Long requestId) {

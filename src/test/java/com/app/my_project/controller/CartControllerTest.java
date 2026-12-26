@@ -57,7 +57,7 @@ class CartControllerTest {
     void addToCartUnauthorized() throws Exception {
         when(dataSource.getConnection()).thenReturn(conn);
         ResponseEntity<?> r =
-                controller.addToCart("Bearer invalid", null, new CartController.AddToCartRequest());
+                controller.addToCart("Bearer invalid", null, null, new CartController.AddToCartRequest());
         assertThat(r.getStatusCode().value()).isEqualTo(401);
     }
 
@@ -65,7 +65,7 @@ class CartControllerTest {
     @DisplayName("getCart: token ไม่ถูกต้อง → 401")
     void getCartUnauthorized() throws Exception {
         when(dataSource.getConnection()).thenReturn(conn);
-        ResponseEntity<?> r = controller.getCart("Bearer invalid", null);
+        ResponseEntity<?> r = controller.getCart("Bearer invalid", null, null);
         assertThat(r.getStatusCode().value()).isEqualTo(401);
     }
 
@@ -74,7 +74,7 @@ class CartControllerTest {
     void updateCartUnauthorized() throws Exception {
         when(dataSource.getConnection()).thenReturn(conn);
         ResponseEntity<?> r =
-                controller.updateCart("Bearer invalid", 1L, new CartController.UpdateCartRequest());
+                controller.updateCart("Bearer invalid", 1L, null, new CartController.UpdateCartRequest());
         assertThat(r.getStatusCode().value()).isEqualTo(400);
     }
 
@@ -89,9 +89,9 @@ class CartControllerTest {
     @Test
     @DisplayName("mode ที่ไม่รู้จัก → 400 ก่อนแตะฐานข้อมูล")
     void unknownMode_400() throws Exception {
-        assertThat(controller.getCart("Bearer x", "drive-thru").getStatusCode().value()).isEqualTo(400);
+        assertThat(controller.getCart("Bearer x", "drive-thru", null).getStatusCode().value()).isEqualTo(400);
         assertThat(controller.clearCart("Bearer x", "drive-thru").getStatusCode().value()).isEqualTo(400);
-        assertThat(controller.addToCart("Bearer x", "drive-thru", new CartController.AddToCartRequest())
+        assertThat(controller.addToCart("Bearer x", "drive-thru", null, new CartController.AddToCartRequest())
                 .getStatusCode().value()).isEqualTo(400);
         verifyNoInteractions(dataSource);
     }
@@ -119,7 +119,7 @@ class CartControllerTest {
 
         // ไม่ตั้ง productId → ต้องได้ 400
         ResponseEntity<?> r =
-                controller.addToCart("Bearer " + validToken(), null, new CartController.AddToCartRequest());
+                controller.addToCart("Bearer " + validToken(), null, null, new CartController.AddToCartRequest());
 
         assertThat(r.getStatusCode().value()).isEqualTo(400);
     }
@@ -140,7 +140,7 @@ class CartControllerTest {
         CartController.AddToCartRequest req = new CartController.AddToCartRequest();
         req.setProductId(1L);
         req.setNote("ก".repeat(ItemNote.MAX_LENGTH + 1));
-        ResponseEntity<?> r = controller.addToCart("Bearer " + validToken(), null, req);
+        ResponseEntity<?> r = controller.addToCart("Bearer " + validToken(), null, null, req);
 
         assertThat(r.getStatusCode().value()).isEqualTo(400);
         assertThat(r.getBody().toString()).contains("หมายเหตุ");

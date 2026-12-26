@@ -39,17 +39,21 @@ public class StoreBranchService {
         return repo.findById(id);
     }
 
-    /** สาขาที่เปิดอยู่และใกล้จุดนี้ที่สุด (ที่มีพิกัด) — ไม่มีหมุดลูกค้า = สาขาแรกที่มีพิกัด */
-    public Optional<StoreBranchEntity> nearestTo(GeoPoint destination) {
+    /** สาขาที่เปิดอยู่และมีพิกัด เรียงจากใกล้จุดนี้ที่สุด — ไม่มีหมุดลูกค้า = เรียงตามลำดับสาขา */
+    public List<StoreBranchEntity> activeByDistance(GeoPoint destination) {
         return listActive().stream()
                 .filter(b -> b.getLatitude() != null && b.getLongitude() != null)
-                .min(Comparator.comparingDouble(b -> destination == null ? 0
-                        : destination.distanceTo(new GeoPoint(b.getLatitude(), b.getLongitude()))));
+                .sorted(Comparator.comparingDouble(b -> destination == null ? 0
+                        : destination.distanceTo(new GeoPoint(b.getLatitude(), b.getLongitude()))))
+                .toList();
     }
 
-    /** สาขาที่รับผิดชอบ order ออนไลน์: มารับที่ร้าน = สาขาที่เลือก · จัดส่ง = สาขาที่ใกล้หมุดที่สุด */
-    public Long responsibleFor(Long pickupBranchId, GeoPoint destination) {
-        return pickupBranchId != null ? pickupBranchId : nearestTo(destination).map(StoreBranchEntity::getId).orElse(null);
+    public Optional<StoreBranchEntity> nearestTo(GeoPoint destination) {
+        return activeByDistance(destination).stream().findFirst();
+    }
+
+    public boolean isActive(Long id) {
+        return id != null && findById(id).filter(StoreBranchEntity::isActive).isPresent();
     }
 
     /** id → ชื่อ ของทุกสาขา */

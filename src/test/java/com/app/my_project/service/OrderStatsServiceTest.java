@@ -61,6 +61,7 @@ class OrderStatsServiceTest {
         r.put("subtotal", orderSubtotal);
         r.put("order_items_total", orderItemsTotal);
         r.put("category", category);
+        r.put("branch_id", quantity % 2 == 0 ? 2L : null);
         return r;
     }
 

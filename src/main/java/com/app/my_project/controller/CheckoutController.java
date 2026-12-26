@@ -43,7 +43,7 @@ import java.util.Set;
  * 2. ตรวจวิธีรับสินค้า (จัดส่ง / รับที่ร้าน) ผู้รับ และเวลารับ แล้วเช็คว่าร้านเปิดรับออเดอร์อยู่
  * 3. ปิดรอบจ่ายเงินเก่าที่ค้างอยู่ — จ่ายแล้วบันทึกเป็น paid, ยังไม่จ่ายยกเลิก QR เดิม (PaymentReconciler)
  * 4. คำนวณราคาใหม่ทั้งใบจาก tb_products (รับที่ร้าน = ไม่มีค่าส่ง)
- * 5. สร้าง order เป็น awaiting_payment + จอง stock
+ * 5. เลือกสาขาที่มีของครบ (BranchPicker) แล้วสร้าง order เป็น awaiting_payment + จอง stock ของสาขานั้น
  * 6. ออกช่องทางจ่ายเงินตามที่เลือก (PaymentStarter)
  *
  * ตะกร้ายังไม่ถูกล้างตรงนี้ — รอได้เงิน (Stripe) หรือรอลูกค้าแจ้งโอน (transfer) ก่อน
@@ -70,6 +70,8 @@ public class CheckoutController {
     private final StoreBranchService storeBranchService;
     private final OrderCodeService orderCodeService;
     private final DineInBillService dineInBillService;
+    private final BranchPicker branchPicker;
+    private final StockService stockService;
 
     public CheckoutController(CurrentUser currentUser,
             OrderRepository orderRepository,
@@ -85,7 +87,9 @@ public class CheckoutController {
             ReceiveSlotService receiveSlotService,
             StoreBranchService storeBranchService,
             OrderCodeService orderCodeService,
-            DineInBillService dineInBillService) {
+            DineInBillService dineInBillService,
+            BranchPicker branchPicker,
+            StockService stockService) {
         this.currentUser = currentUser;
         this.orderRepository = orderRepository;
         this.orderService = orderService;
@@ -101,6 +105,8 @@ public class CheckoutController {
         this.storeBranchService = storeBranchService;
         this.orderCodeService = orderCodeService;
         this.dineInBillService = dineInBillService;
+        this.branchPicker = branchPicker;
+        this.stockService = stockService;
     }
 
     // ═════════════════════════════════════════════════════════════════
@@ -130,9 +136,12 @@ public class CheckoutController {
      * ตัวเลือกการรับสินค้าที่หน้า checkout แสดง — เวลาที่เลือกได้และสาขาที่มารับได้
      *
      * slots[].value คือค่าที่ส่งกลับมาใน receiveAt ตอนเริ่มจ่ายเงิน (server ตรวจซ้ำอีกรอบ)
+     * branches[].missing คือของในตะกร้าที่สาขานั้นมีไม่พอ (null = มีครบ หรือยังไม่เข้าสู่ระบบ)
      */
     @GetMapping("/receive-options")
-    public ResponseEntity<?> receiveOptions() {
+    public ResponseEntity<?> receiveOptions(
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        List<StockService.Need> needs = cartNeeds(resolveEmail(auth));
         LocalDate today = receiveSlotService.now().toLocalDate();
         List<Map<String, Object>> slots = new ArrayList<>();
         for (LocalDateTime at : receiveSlotService.slots()) {
@@ -148,6 +157,8 @@ public class CheckoutController {
             m.put("name", b.getName());
             m.put("address", b.getAddress());
             m.put("hours", b.getHours());
+            List<StockService.Shortage> missing = stockService.shortages(b.getId(), needs);
+            m.put("missing", missing.isEmpty() ? null : BranchPicker.text(missing));
             branches.add(m);
         }
         return ResponseEntity.ok(Map.of(
@@ -201,7 +212,8 @@ public class CheckoutController {
         try {
             // ─── คำนวณราคาใหม่ทั้งใบ ← หัวใจของความปลอดภัย ───
             PricingService.PricedCart cart = priceFor(email, receive.fulfillment());
-            order = reserveOrder(email, cart, method, receive);
+            Long branchId = branchPicker.pick(receive.branchId(), receive.destination(), BranchPicker.needsOf(cart));
+            order = reserveOrder(email, cart, method, receive, branchId);
 
             Map<String, Object> resp = new HashMap<>(paymentStarter.start(order, cart.total(), email, method));
             resp.put("success", true);
@@ -232,15 +244,15 @@ public class CheckoutController {
      * แต่ปิดรอบเก่าก่อนเสมอ — order ที่จ่ายแล้วแต่ webhook ยังไม่มา จะไม่ถูกเขียนทับ
      */
     private OrderEntity reserveOrder(String email, PricingService.PricedCart cart,
-            CheckoutMethod method, ReceiveDetailsService.Details receive) {
+            CheckoutMethod method, ReceiveDetailsService.Details receive, Long branchId) {
 
         // intent ของทุกรอบที่ยังไม่จ่ายถูกยกเลิกกับ Stripe ตรงนี้ ที่เหลือเป็นรอบที่ห้ามแตะ
         Set<Long> locked = paymentReconciler.settleAwaiting(email, "online");
 
         OrderEntity order = paymentStateService.prepareForNewIntent(
-                email, locked, toCartLines(cart), cart.subtotal(), cart.shipping(), cart.total());
+                email, locked, toCartLines(cart), cart.subtotal(), cart.shipping(), cart.total(), branchId);
         if (order == null) {
-            order = orderService.createOrder(email, buildOrderRequest(cart, method, receive));
+            order = orderService.createOrder(email, buildOrderRequest(cart, method, receive), branchId);
             // แถวใหม่ แต่ถ้ารอบก่อนยังไม่สำเร็จ ใช้เลขเดิม — เลขเปลี่ยนเมื่อสั่งซื้อสำเร็จเท่านั้น
             order.setOrdCode(orderCodeService.codeForNewOrder(email, "online", order.getId()));
         } else {
@@ -254,10 +266,19 @@ public class CheckoutController {
         order.setFulfillment(receive.fulfillment().value());
         order.setReceiveAt(receive.receiveAt());
         order.setPickupBranchId(receive.branchId());
-        order.setBranchId(storeBranchService.responsibleFor(receive.branchId(), receive.destination()));
         order.setDeliveryLat(receive.destination() == null ? null : receive.destination().lat());
         order.setDeliveryLng(receive.destination() == null ? null : receive.destination().lng());
         return orderRepository.save(order);
+    }
+
+    private List<StockService.Need> cartNeeds(String email) {
+        if (email == null)
+            return List.of();
+        try {
+            return BranchPicker.needsOf(pricingService.priceCart(email, CartMode.ONLINE));
+        } catch (PricingService.CartValidationException e) {
+            return List.of(); // ตะกร้าว่าง/มีของหมด — หน้า checkout แจ้งจาก /summary อยู่แล้ว
+        }
     }
 
     /** ราคาทั้งใบจาก tb_products — มารับที่ร้านไม่มีค่าส่ง */

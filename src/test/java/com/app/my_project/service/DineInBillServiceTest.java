@@ -50,6 +50,7 @@ class DineInBillServiceTest {
     @Mock private PricingService pricingService;
     @Mock private StockService stockService;
     @Mock private CartService cartService;
+    @Mock private StoreBranchService branches;
     @Mock private PaymentStateService paymentStateService;
     @Mock private PaymentReconciler paymentReconciler;
     @Mock private OrderCodeReservationRepository reservationRepository;
@@ -58,16 +59,19 @@ class DineInBillServiceTest {
     /** เวลาปัจจุบันที่ใช้ทดสอบ — 20:00 */
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 6, 20, 0);
 
+    private static final long BRANCH = 3L;
+
     private DineInBillService service;
 
     @BeforeEach
     void setUp() {
+        lenient().when(branches.isActive(BRANCH)).thenReturn(true);
         Clock fixed = Clock.fixed(NOW.atZone(BANGKOK).toInstant(), BANGKOK);
         service = new DineInBillService(dineInOrderRepository, dineInOrderItemRepository, orderRepository,
                 orderItemRepository, pricingService, stockService, cartService, paymentStateService,
                 paymentReconciler, new OrderCodeGenerator(),
                 new OrderCodeService(reservationRepository, orderRepository, new OrderCodeGenerator()),
-                new ProductQuantityHelper(), fixed);
+                new ProductQuantityHelper(), branches, fixed);
     }
 
     private static DineInOrderEntity buffetOrder(long id, LocalDateTime createdAt) {
@@ -108,7 +112,7 @@ class DineInBillServiceTest {
         void pricesFromDineInCart() {
             PricingService.PricedLine cake = new PricingService.PricedLine(
                     7L, "เค้กส้ม", "img", "cake", "1 ปอนด์ (8 ชิ้น)", 560.0, 8, 1, 560.0, "เขียนชื่อบนเค้ก");
-            when(pricingService.priceCart(EMAIL, CartMode.DINE_IN))
+            when(pricingService.priceCart(EMAIL, CartMode.DINE_IN, BRANCH))
                     .thenReturn(new PricingService.PricedCart(List.of(cake), 560.0, 0.0, 560.0));
             when(dineInOrderRepository.save(any())).thenAnswer(inv -> {
                 DineInOrderEntity o = inv.getArgument(0);
@@ -116,7 +120,7 @@ class DineInBillServiceTest {
                 return o;
             });
 
-            DineInOrderEntity saved = service.placeTableOrder(EMAIL, " 5 ", DineInBillService.DineType.ALACARTE, "  ไม่หวาน\n แยกจาน ");
+            DineInOrderEntity saved = service.placeTableOrder(EMAIL, BRANCH, " 5 ", DineInBillService.DineType.ALACARTE, "  ไม่หวาน\n แยกจาน ");
 
             assertThat(saved.getTableNo()).isEqualTo("5");
             assertThat(saved.getDineType()).isEqualTo("alacarte");
@@ -128,16 +132,41 @@ class DineInBillServiceTest {
             assertThat(item.getValue().getQuantity()).isEqualTo(1);
             assertThat(item.getValue().getPrice()).isEqualTo(560.0);
             assertThat(item.getValue().getNote()).isEqualTo("เขียนชื่อบนเค้ก");
-            verify(stockService).decreaseStock(7L, 8);
+            verify(stockService).decreaseStock(BRANCH, 7L, 8);
             verify(cartService).clear(EMAIL, CartMode.DINE_IN);
         }
 
         @Test
         @DisplayName("ไม่ระบุโต๊ะ → 400 ไม่แตะตะกร้า")
         void missingTable_rejected() {
-            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "  ", DineInBillService.DineType.ALACARTE, null))
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, BRANCH, "  ", DineInBillService.DineType.ALACARTE, null))
                     .isInstanceOf(DineInBillService.BillException.class);
             verifyNoInteractions(pricingService, cartService);
+        }
+
+        @Test
+        @DisplayName("ไม่เลือกสาขา / สาขาปิด → 400 ไม่แตะตะกร้า")
+        void missingBranch_rejected() {
+            for (Long branch : new Long[] { null, 9L }) {
+                assertThatThrownBy(() -> service.placeTableOrder(EMAIL, branch, "5",
+                        DineInBillService.DineType.ALACARTE, null))
+                        .isInstanceOf(DineInBillService.BillException.class).hasMessageContaining("สาขา");
+            }
+            verifyNoInteractions(pricingService, cartService, stockService);
+        }
+
+        @Test
+        @DisplayName("มีมื้อค้างที่สาขาหนึ่ง → รอบถัดไปเป็นของสาขาเดิมเสมอ แม้ส่งสาขาอื่นมา")
+        void openMeal_keepsBranch() {
+            DineInOrderEntity open = tableOrder(1L, "5", "completed", 100);
+            open.setBranchId(8L);
+            when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(open));
+            when(pricingService.priceCart(EMAIL, CartMode.DINE_IN, 8L))
+                    .thenThrow(new PricingService.CartValidationException("พอแค่นี้"));
+
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, BRANCH, "5",
+                    DineInBillService.DineType.ALACARTE, null)).hasMessage("พอแค่นี้");
+            verify(pricingService).priceCart(EMAIL, CartMode.DINE_IN, 8L);
         }
 
         @Test
@@ -145,7 +174,7 @@ class DineInBillServiceTest {
         void noteTooLong_rejected() {
             String longNote = "ก".repeat(DineInBillService.MAX_NOTE_LENGTH + 1);
 
-            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.ALACARTE, longNote))
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, BRANCH, "5", DineInBillService.DineType.ALACARTE, longNote))
                     .isInstanceOf(DineInBillService.BillException.class);
             verifyNoInteractions(pricingService, cartService, stockService);
         }
@@ -166,7 +195,7 @@ class DineInBillServiceTest {
         private void cartWithOneItem() {
             PricingService.PricedLine line = new PricingService.PricedLine(
                     1L, "ชาไทย", "img", "drink", null, 45.0, 1, 1, 45.0, null);
-            when(pricingService.priceCart(EMAIL, CartMode.DINE_IN))
+            when(pricingService.priceCart(EMAIL, CartMode.DINE_IN, BRANCH))
                     .thenReturn(new PricingService.PricedCart(List.of(line), 45.0, 0.0, 45.0));
             when(dineInOrderRepository.save(any())).thenAnswer(inv -> {
                 DineInOrderEntity o = inv.getArgument(0);
@@ -182,7 +211,7 @@ class DineInBillServiceTest {
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
                     .thenReturn(List.of(buffetOrder(1L, NOW.minusMinutes(100))));
 
-            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET, null))
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, BRANCH, "5", DineInBillService.DineType.BUFFET, null))
                     .isInstanceOfSatisfying(DineInBillService.BillException.class,
                             e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
             verifyNoInteractions(pricingService, stockService, cartService);
@@ -195,7 +224,7 @@ class DineInBillServiceTest {
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(
                     buffetOrder(2L, NOW.minusMinutes(5)), buffetOrder(1L, NOW.minusMinutes(99))));
 
-            DineInOrderEntity saved = service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET, null);
+            DineInOrderEntity saved = service.placeTableOrder(EMAIL, BRANCH, "5", DineInBillService.DineType.BUFFET, null);
 
             assertThat(saved.getDineType()).isEqualTo("buffet");
             assertThat(saved.getCreatedAt()).isEqualTo(NOW);
@@ -207,7 +236,7 @@ class DineInBillServiceTest {
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL))
                     .thenReturn(List.of(buffetOrder(1L, NOW.minusMinutes(120))));
 
-            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.ALACARTE, null))
+            assertThatThrownBy(() -> service.placeTableOrder(EMAIL, BRANCH, "5", DineInBillService.DineType.ALACARTE, null))
                     .isInstanceOf(DineInBillService.BillException.class);
         }
 
@@ -220,7 +249,7 @@ class DineInBillServiceTest {
             old.setCreatedAt(NOW.minusHours(5));
             when(dineInOrderRepository.findByEmailOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(old));
 
-            assertThat(service.placeTableOrder(EMAIL, "5", DineInBillService.DineType.BUFFET, null).getDineType())
+            assertThat(service.placeTableOrder(EMAIL, BRANCH, "5", DineInBillService.DineType.BUFFET, null).getDineType())
                     .isEqualTo("alacarte");
         }
 

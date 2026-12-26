@@ -5,11 +5,16 @@ import com.app.my_project.entity.DineInOrderItemEntity;
 import com.app.my_project.repository.DineInOrderItemRepository;
 import com.app.my_project.repository.DineInOrderRepository;
 import com.app.my_project.common.CheckoutMethod;
+import com.app.my_project.common.OrderBranchFilter;
+import com.app.my_project.common.ProductQuantityHelper;
 import com.app.my_project.entity.OrderEntity;
 import com.app.my_project.service.DineInBillService;
 import com.app.my_project.service.PaymentStarter;
 import com.app.my_project.service.PaymentStateService;
 import com.app.my_project.service.PricingService;
+import com.app.my_project.service.OrderBranchService;
+import com.app.my_project.service.StockService;
+import com.app.my_project.service.StoreBranchService;
 import com.app.my_project.service.StripeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -19,6 +24,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -26,7 +32,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import javax.sql.DataSource;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -47,15 +52,17 @@ import static org.mockito.Mockito.*;
  *  - cancelOrder: ห้ามยกเลิก completed/paid
  *  - getOrderDetail: 404 ถ้าไม่พบ
  *
- * Note: ไม่ test stock restore ใน cancelOrder เพราะใช้ raw SQL ผ่าน DataSource
- *       แต่ test validation rules ทั้งหมดก่อนถึงส่วน SQL
+ *  - แยกสาขา: คืนของให้สาขาของโต๊ะ · พนักงานสาขาอื่นแตะไม่ได้
  */
 @ExtendWith(MockitoExtension.class)
 class DineInOrderControllerTest {
 
     @Mock private DineInOrderRepository dineInOrderRepository;
     @Mock private DineInOrderItemRepository dineInOrderItemRepository;
-    @Mock private DataSource dataSource;
+    @Mock private StockService stockService;
+    @Mock private OrderBranchService orderBranches;
+    @Mock private StoreBranchService storeBranches;
+    @Spy private ProductQuantityHelper qtyHelper;
     @Mock private DineInBillService billService;
     @Mock private PaymentStarter paymentStarter;
     @Mock private PaymentStateService paymentStateService;
@@ -63,6 +70,8 @@ class DineInOrderControllerTest {
 
     @InjectMocks
     private DineInOrderController controller;
+
+    private static final String AUTH = "Bearer staff";
 
     @AfterEach
     void clearContext() {
@@ -100,9 +109,9 @@ class DineInOrderControllerTest {
             mockUser("user@example.com");
             DineInOrderEntity saved = makeOrder(1L, "user@example.com", "5", "pending", null);
             saved.setOrdCode("ORD1");
-            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.ALACARTE, null)).thenReturn(saved);
+            when(billService.placeTableOrder("user@example.com", 3L, "5", DineInBillService.DineType.ALACARTE, null)).thenReturn(saved);
 
-            ResponseEntity<?> response = controller.createOrder(Map.of("tableNo", "5", "total", 1));
+            ResponseEntity<?> response = controller.createOrder(Map.of("branchId", 3, "tableNo", "5", "total", 1));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(response.getBody()).asString().contains("ORD1");
@@ -112,10 +121,10 @@ class DineInOrderControllerTest {
         @DisplayName("ตะกร้าว่าง → 400 พร้อมข้อความ")
         void createOrder_emptyCart_returns400() {
             mockUser("user@example.com");
-            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.ALACARTE, null))
+            when(billService.placeTableOrder("user@example.com", 3L, "5", DineInBillService.DineType.ALACARTE, null))
                     .thenThrow(new PricingService.CartValidationException("ตะกร้าสินค้าว่าง"));
 
-            ResponseEntity<?> response = controller.createOrder(Map.of("tableNo", "5"));
+            ResponseEntity<?> response = controller.createOrder(Map.of("branchId", 3, "tableNo", "5"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat(response.getBody()).asString().contains("ตะกร้าสินค้าว่าง");
@@ -127,11 +136,11 @@ class DineInOrderControllerTest {
             mockUser("user@example.com");
             DineInOrderEntity saved = makeOrder(1L, "user@example.com", "5", "pending", null);
             saved.setOrdCode("ORD1");
-            when(billService.placeTableOrder("user@example.com", "5", DineInBillService.DineType.BUFFET, "ไม่หวาน"))
+            when(billService.placeTableOrder("user@example.com", 3L, "5", DineInBillService.DineType.BUFFET, "ไม่หวาน"))
                     .thenReturn(saved);
 
             ResponseEntity<?> response = controller.createOrder(
-                    Map.of("tableNo", "5", "dineType", "buffet", "note", "ไม่หวาน"));
+                    Map.of("branchId", 3, "tableNo", "5", "dineType", "buffet", "note", "ไม่หวาน"));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(response.getBody()).asString().contains("ORD1");
@@ -273,7 +282,7 @@ class DineInOrderControllerTest {
             when(dineInOrderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             ResponseEntity<?> response = controller.updateStatus(
-                    1L, Map.of("orderStatus", "preparing"));
+                    1L, Map.of("orderStatus", "preparing"), AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(castBody(response)).containsEntry("success", true);
@@ -288,7 +297,7 @@ class DineInOrderControllerTest {
         @DisplayName("✅ status='hacked' (ไม่ valid) → 400 + ไม่บันทึก")
         void updateStatus_invalidStatus_rejects() {
             ResponseEntity<?> response = controller.updateStatus(
-                    1L, Map.of("orderStatus", "hacked"));
+                    1L, Map.of("orderStatus", "hacked"), AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat((String) castBody(response).get("message")).contains("สถานะไม่ถูกต้อง");
@@ -302,7 +311,7 @@ class DineInOrderControllerTest {
             Map<String, String> req = new HashMap<>();
             req.put("orderStatus", null);
 
-            ResponseEntity<?> response = controller.updateStatus(1L, req);
+            ResponseEntity<?> response = controller.updateStatus(1L, req, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             verify(dineInOrderRepository, never()).save(any());
@@ -317,7 +326,7 @@ class DineInOrderControllerTest {
 
             for (String status : List.of("pending", "preparing", "ready", "completed")) {
                 ResponseEntity<?> response = controller.updateStatus(
-                        1L, Map.of("orderStatus", status));
+                        1L, Map.of("orderStatus", status), AUTH);
                 assertThat(response.getStatusCode())
                         .as("Status: %s ควรผ่าน", status)
                         .isEqualTo(HttpStatus.OK);
@@ -330,7 +339,7 @@ class DineInOrderControllerTest {
             when(dineInOrderRepository.findById(999L)).thenReturn(Optional.empty());
 
             ResponseEntity<?> response = controller.updateStatus(
-                    999L, Map.of("orderStatus", "ready"));
+                    999L, Map.of("orderStatus", "ready"), AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat((String) castBody(response).get("message")).contains("ไม่พบ");
@@ -348,7 +357,7 @@ class DineInOrderControllerTest {
             DineInOrderEntity completed = makeOrder(1L, "u@e.com", "5", "completed", "unpaid");
             when(dineInOrderRepository.findById(1L)).thenReturn(Optional.of(completed));
 
-            ResponseEntity<?> response = controller.cancelOrder(1L);
+            ResponseEntity<?> response = controller.cancelOrder(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat((String) castBody(response).get("message")).contains("เสร็จแล้ว");
@@ -358,12 +367,45 @@ class DineInOrderControllerTest {
         }
 
         @Test
+        @DisplayName("ยกเลิกได้ → คืนของเป็นชิ้นให้สาขาของโต๊ะ")
+        void cancel_returnsStockToTableBranch() {
+            DineInOrderEntity order = makeOrder(1L, "u@e.com", "5", "pending", null);
+            order.setBranchId(3L);
+            DineInOrderItemEntity cake = new DineInOrderItemEntity();
+            cake.setProductId(10L);
+            cake.setQuantity(1);
+            cake.setSelectedOption("1 ปอนด์ (8 ชิ้น)");
+            when(dineInOrderRepository.findById(1L)).thenReturn(Optional.of(order));
+            when(dineInOrderItemRepository.findByOrderId(1L)).thenReturn(List.of(cake));
+
+            assertThat(controller.cancelOrder(1L, AUTH).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+            verify(stockService).batchIncreaseStock(3L, List.of(new StockService.StockChange(10L, 8)));
+            assertThat(order.getOrderStatus()).isEqualTo("cancelled");
+        }
+
+        @Test
+        @DisplayName("รอบอาหารของสาขาอื่น → 403 ไม่คืนของ ไม่เปลี่ยนสถานะ")
+        void cancel_otherBranch_forbidden() {
+            DineInOrderEntity order = makeOrder(1L, "u@e.com", "5", "pending", null);
+            order.setBranchId(9L);
+            when(dineInOrderRepository.findById(1L)).thenReturn(Optional.of(order));
+            when(orderBranches.isOtherBranchId(AUTH, 9L)).thenReturn(true);
+
+            assertThat(controller.cancelOrder(1L, AUTH).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(controller.updateStatus(1L, Map.of("orderStatus", "ready"), AUTH).getStatusCode())
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+            verifyNoInteractions(stockService);
+            verify(dineInOrderRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("✅ ห้ามยกเลิก order ที่ paid แล้ว → 400")
         void cancel_paidOrder_rejects() {
             DineInOrderEntity paid = makeOrder(1L, "u@e.com", "5", "ready", "paid");
             when(dineInOrderRepository.findById(1L)).thenReturn(Optional.of(paid));
 
-            ResponseEntity<?> response = controller.cancelOrder(1L);
+            ResponseEntity<?> response = controller.cancelOrder(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat((String) castBody(response).get("message")).contains("ชำระเงินแล้ว");
@@ -375,7 +417,7 @@ class DineInOrderControllerTest {
         void cancel_orderNotFound_returns400() {
             when(dineInOrderRepository.findById(999L)).thenReturn(Optional.empty());
 
-            ResponseEntity<?> response = controller.cancelOrder(999L);
+            ResponseEntity<?> response = controller.cancelOrder(999L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat((String) castBody(response).get("message")).contains("ไม่พบ");
@@ -395,7 +437,7 @@ class DineInOrderControllerTest {
             when(dineInOrderItemRepository.findByOrderId(1L))
                     .thenReturn(List.of(new DineInOrderItemEntity()));
 
-            ResponseEntity<?> response = controller.getOrderDetail(1L);
+            ResponseEntity<?> response = controller.getOrderDetail(1L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             Map<String, Object> body = castBody(response);
@@ -407,7 +449,7 @@ class DineInOrderControllerTest {
         void getOrderDetail_notFound_returns404() {
             when(dineInOrderRepository.findById(999L)).thenReturn(Optional.empty());
 
-            ResponseEntity<?> response = controller.getOrderDetail(999L);
+            ResponseEntity<?> response = controller.getOrderDetail(999L, AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         }
@@ -419,21 +461,24 @@ class DineInOrderControllerTest {
     class GetAllOrdersTests {
 
         @Test
-        @DisplayName("คืน orders ทั้งหมดเรียงตามวันที่ล่าสุด")
+        @DisplayName("คืนเฉพาะ orders ของสาขาที่ขอ เรียงตามวันที่ล่าสุด")
         void getAllOrders_returnsAll() {
             DineInOrderEntity o1 = makeOrder(1L, "a@b.com", "5", "pending", "unpaid");
             DineInOrderEntity o2 = makeOrder(2L, "c@d.com", "7", "completed", "paid");
+            o1.setBranchId(3L);
+            o2.setBranchId(9L); // สาขาอื่น
+            when(orderBranches.filterFor(AUTH, "3")).thenReturn(Optional.of(OrderBranchFilter.only(3L)));
 
             when(dineInOrderRepository.findAllByOrderByCreatedAtDesc())
                     .thenReturn(List.of(o1, o2));
             when(dineInOrderItemRepository.findByOrderId(any())).thenReturn(List.of());
 
-            ResponseEntity<?> response = controller.getAllOrders();
+            ResponseEntity<?> response = controller.getAllOrders("3", AUTH);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> result = (List<Map<String, Object>>) response.getBody();
-            assertThat(result).hasSize(2);
+            assertThat(result).singleElement().satisfies(o -> assertThat(o).containsEntry("branchId", 3L));
         }
     }
 
