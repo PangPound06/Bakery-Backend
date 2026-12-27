@@ -8,7 +8,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
-import java.util.List;
 import com.app.my_project.common.GeoPoint;
 
 import static org.assertj.core.api.Assertions.assertThat;
