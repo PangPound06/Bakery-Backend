@@ -30,12 +30,20 @@ public class CurrentUser {
         this.adminRepository = adminRepository;
     }
 
-    /** email ของลูกค้าที่ login อยู่ — ว่างถ้าไม่มี token, token ไม่ใช่ลูกค้า หรือบัญชีถูกลบไปแล้ว */
-    public Optional<String> customerEmail(String authHeader) {
+    /** ลูกค้าที่ login อยู่ — ว่างถ้าไม่มี token, token ไม่ใช่ลูกค้า หรือบัญชีถูกลบไปแล้ว */
+    public Optional<UserEntity> customer(String authHeader) {
         if (!jwtService.isUser(authHeader))
             return Optional.empty();
         Long id = jwtService.getUserIdFromHeader(authHeader);
-        return id == null ? Optional.empty() : userRepository.findById(id).map(UserEntity::getEmail);
+        return id == null ? Optional.empty() : userRepository.findById(id);
+    }
+
+    public Optional<Long> customerId(String authHeader) {
+        return customer(authHeader).map(UserEntity::getId);
+    }
+
+    public Optional<String> customerEmail(String authHeader) {
+        return customer(authHeader).map(UserEntity::getEmail);
     }
 
     /** แอดมินที่ยังมีตัวตนอยู่ — ว่างถ้าไม่ใช่แอดมิน หรือ token ค้างของแอดมินที่ถูกลบไปแล้ว */

@@ -286,3 +286,15 @@
 - มื้อทานที่ร้านล็อกสาขาและโต๊ะตามรอบแรกจนกว่าจะจ่าย · การจองโต๊ะต้องระบุสาขา และเช็กเวลาชนกันเฉพาะในสาขาเดียวกัน
 
 **test:** `StockServiceTest`, `BranchPickerTest`, `OrderBranchServiceTest` (ย้ายสาขา), `ProductServiceTest`, `ProductControllerTest`, `OrderControllerTest` (POS), `DineInBillServiceTest`, `DineInOrderControllerTest`, `TableReservationControllerTest`, `OrderStatsServiceTest`
+
+---
+
+## 17. ตัวตนของลูกค้าและหมายเลขสมาชิก
+
+- PK ของ `tb_userregister` คือ `id` ที่เรียงเลข — ใช้เชื่อมตารางภายในเท่านั้น **ห้ามใช้เลขบัตรประชาชนหรือข้อมูลส่วนบุคคลเป็น PK** (id อยู่ใน JWT, URL และ log)
+- **API ของลูกค้าต้องรู้ตัวเจ้าของจาก JWT** ผ่าน `common/CurrentUser` — ห้ามเชื่อ userId/email ที่ส่งมาใน URL หรือ body (id เดาได้)
+  รายการโปรด (`/api/favorites`): ไม่มี token, token แอดมิน หรือบัญชีถูกลบแล้ว ตอบ 401
+- หมายเลขสมาชิก `member_code` (`PB-` + สุ่ม 8 ตัว) — **ฐานข้อมูลออกให้เองตอนเพิ่มแถว** (DEFAULT ใน `db/2026-12-member-code.sql`) ห้ามซ้ำ ไม่เปลี่ยนตลอดอายุบัญชี โค้ดอ่านได้อย่างเดียว
+  ใช้แสดงผลและอ้างอิงเท่านั้น **ห้ามใช้แทนการเข้าสู่ระบบ** · ลูกค้าเห็นของตัวเองที่หน้าข้อมูลส่วนตัว
+
+**test:** `FavoriteControllerTest`, `CurrentUserTest`, `UserProfileControllerTest`

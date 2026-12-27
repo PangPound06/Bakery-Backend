@@ -137,6 +137,9 @@ class UserProfileControllerTest {
         void getMyProfile_existingProfile_returnsSafe() {
             when(userProfileRepository.findByUserId(1L))
                     .thenReturn(Optional.of(makeProfile(1L, "test@example.com")));
+            UserEntity user = makeUser(1L, "test@example.com", "Test User");
+            ReflectionTestUtils.setField(user, "memberCode", "PB-7K3M9QXA");
+            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
 
             ResponseEntity<?> response = controller.getMyProfile(authHeader(1L));
 
@@ -150,6 +153,7 @@ class UserProfileControllerTest {
             assertThat(profile).doesNotContainKey("password");
             // ตรวจว่ามี field ที่ควรมี
             assertThat(profile).containsKeys("fullname", "email", "phone", "address");
+            assertThat(profile).containsEntry("memberCode", "PB-7K3M9QXA");
         }
 
         @Test

@@ -41,6 +41,7 @@ class CurrentUserTest {
         when(jwtService.isUser(USER)).thenReturn(true);
         when(jwtService.getUserIdFromHeader(USER)).thenReturn(id);
         UserEntity user = new UserEntity();
+        user.setId(id);
         user.setEmail(email);
         when(userRepository.findById(id)).thenReturn(Optional.of(user));
     }
@@ -54,10 +55,11 @@ class CurrentUserTest {
     }
 
     @Test
-    @DisplayName("token ลูกค้า → email จาก tb_users")
-    void customerEmail() {
+    @DisplayName("token ลูกค้า → id และ email จาก tb_users")
+    void customerIdAndEmail() {
         customerToken(1L, "cus@test.com");
 
+        assertThat(currentUser.customerId(USER)).contains(1L);
         assertThat(currentUser.customerEmail(USER)).contains("cus@test.com");
     }
 
@@ -67,6 +69,7 @@ class CurrentUserTest {
         when(jwtService.isUser(ADMIN)).thenReturn(false);
 
         assertThat(currentUser.customerEmail(ADMIN)).isEmpty();
+        assertThat(currentUser.customerId(ADMIN)).isEmpty();
         verify(userRepository, never()).findById(any());
     }
 

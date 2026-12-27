@@ -108,6 +108,7 @@ public class UserProfileController {
 
     private Map<String, Object> toSafeProfile(UserProfileEntity profile) {
         Map<String, Object> safe = new HashMap<>();
+        safe.put("memberCode", userRepository.findById(profile.getUserId()).map(UserEntity::getMemberCode).orElse(null));
         safe.put("fullname", profile.getFullname());
         safe.put("email", profile.getEmail());
         safe.put("phone", profile.getPhone());

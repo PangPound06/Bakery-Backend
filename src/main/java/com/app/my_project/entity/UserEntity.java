@@ -12,6 +12,10 @@ public class UserEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** หมายเลขสมาชิก PB-XXXXXXXX — ฐานข้อมูลสุ่มให้ตอนเพิ่มแถว (db/2026-12-member-code.sql) แก้จากโค้ดไม่ได้ */
+    @Column(name = "member_code", length = 11, unique = true, insertable = false, updatable = false)
+    private String memberCode;
+
     @Column(nullable = false, unique = true)
     private String email;
 
@@ -36,6 +40,10 @@ public class UserEntity {
 
     public void setId(Long id) {
         this.id = id;
+    }
+
+    public String getMemberCode() {
+        return memberCode;
     }
 
     public String getEmail() {

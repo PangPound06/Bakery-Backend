@@ -1,7 +1,9 @@
 package com.app.my_project.controller;
 
+import com.app.my_project.common.CurrentUser;
 import com.app.my_project.entity.FavoriteEntity;
 import com.app.my_project.repository.FavoriteRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -16,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,6 +28,7 @@ import static org.mockito.Mockito.*;
  * Test FavoriteController
  *
  * Focus:
+ *  - เจ้าของรายการมาจาก token เท่านั้น ไม่มี token = 401 และไม่แตะฐานข้อมูล
  *  - toggle logic: ถ้ามีอยู่ → ลบ, ถ้าไม่มี → เพิ่ม
  *  - validation: missing required fields
  *  - error handling
@@ -32,14 +36,21 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class FavoriteControllerTest {
 
+    private static final String CUSTOMER_1 = "Bearer customer-1";
+
     @Mock private FavoriteRepository favoriteRepository;
+    @Mock private CurrentUser currentUser;
 
     @InjectMocks
     private FavoriteController controller;
 
-    private Map<String, Object> toggleRequest(Long userId, Long productId) {
+    @BeforeEach
+    void login() {
+        lenient().when(currentUser.customerId(CUSTOMER_1)).thenReturn(Optional.of(1L));
+    }
+
+    private Map<String, Object> toggleRequest(Long productId) {
         Map<String, Object> req = new HashMap<>();
-        req.put("userId", userId);
         req.put("productId", productId);
         req.put("productName", "ขนมเค้กช็อกโกแลต");
         req.put("productImage", "image.jpg");
@@ -51,7 +62,7 @@ class FavoriteControllerTest {
 
     // ═════════════════════════════════════════════════════════════════
     @Nested
-    @DisplayName("GET /api/favorites/user/{userId}")
+    @DisplayName("GET /api/favorites")
     class GetFavoritesTests {
 
         @Test
@@ -64,23 +75,23 @@ class FavoriteControllerTest {
             when(favoriteRepository.findByUserIdOrderByCreatedAtDesc(1L))
                     .thenReturn(List.of(fav));
 
-            ResponseEntity<List<FavoriteEntity>> response = controller.getFavorites(1L);
+            ResponseEntity<?> response = controller.getFavorites(CUSTOMER_1);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-            assertThat(response.getBody()).hasSize(1);
+            assertThat(response.getBody()).isEqualTo(List.of(fav));
             verify(favoriteRepository).findByUserIdOrderByCreatedAtDesc(1L);
         }
 
         @Test
         @DisplayName("user ไม่มี favorite → คืน list ว่าง")
         void getFavorites_emptyList() {
-            when(favoriteRepository.findByUserIdOrderByCreatedAtDesc(99L))
+            when(favoriteRepository.findByUserIdOrderByCreatedAtDesc(1L))
                     .thenReturn(List.of());
 
-            ResponseEntity<List<FavoriteEntity>> response = controller.getFavorites(99L);
+            ResponseEntity<?> response = controller.getFavorites(CUSTOMER_1);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-            assertThat(response.getBody()).isEmpty();
+            assertThat(response.getBody()).isEqualTo(List.of());
         }
     }
 
@@ -94,7 +105,7 @@ class FavoriteControllerTest {
         void toggle_notExists_addsAndReturnsAdded() {
             when(favoriteRepository.existsByUserIdAndProductId(1L, 10L)).thenReturn(false);
 
-            ResponseEntity<?> response = controller.toggleFavorite(toggleRequest(1L, 10L));
+            ResponseEntity<?> response = controller.toggleFavorite(CUSTOMER_1, toggleRequest(10L));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             Map<String, Object> body = castBody(response);
@@ -118,7 +129,7 @@ class FavoriteControllerTest {
         void toggle_alreadyExists_removesAndReturnsRemoved() {
             when(favoriteRepository.existsByUserIdAndProductId(1L, 10L)).thenReturn(true);
 
-            ResponseEntity<?> response = controller.toggleFavorite(toggleRequest(1L, 10L));
+            ResponseEntity<?> response = controller.toggleFavorite(CUSTOMER_1, toggleRequest(10L));
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(castBody(response)).containsEntry("action", "removed");
@@ -128,13 +139,24 @@ class FavoriteControllerTest {
         }
 
         @Test
-        @DisplayName("Missing userId → 400")
-        void toggle_missingUserId_returns400() {
-            Map<String, Object> req = new HashMap<>();
-            req.put("productId", 10L);
-            // ไม่ใส่ userId
+        @DisplayName("ใส่ userId ของคนอื่นมาใน body → ไม่สนใจ ใช้คนใน token")
+        void toggle_ignoresUserIdInBody() {
+            Map<String, Object> req = toggleRequest(10L);
+            req.put("userId", 99L);
 
-            ResponseEntity<?> response = controller.toggleFavorite(req);
+            controller.toggleFavorite(CUSTOMER_1, req);
+
+            ArgumentCaptor<FavoriteEntity> captor = ArgumentCaptor.forClass(FavoriteEntity.class);
+            verify(favoriteRepository).save(captor.capture());
+            assertThat(captor.getValue().getUserId()).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("Missing productId → 400")
+        void toggle_missingProductId_returns400() {
+            Map<String, Object> req = new HashMap<>();
+
+            ResponseEntity<?> response = controller.toggleFavorite(CUSTOMER_1, req);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             verify(favoriteRepository, never()).save(any());
@@ -145,10 +167,10 @@ class FavoriteControllerTest {
         void toggle_invalidPrice_returns400() {
             when(favoriteRepository.existsByUserIdAndProductId(1L, 10L)).thenReturn(false);
 
-            Map<String, Object> req = toggleRequest(1L, 10L);
+            Map<String, Object> req = toggleRequest(10L);
             req.put("price", "abc"); // ไม่ใช่ตัวเลข
 
-            ResponseEntity<?> response = controller.toggleFavorite(req);
+            ResponseEntity<?> response = controller.toggleFavorite(CUSTOMER_1, req);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }
@@ -156,7 +178,7 @@ class FavoriteControllerTest {
 
     // ═════════════════════════════════════════════════════════════════
     @Nested
-    @DisplayName("GET /api/favorites/check/{userId}/{productId}")
+    @DisplayName("GET /api/favorites/check/{productId}")
     class CheckFavoriteTests {
 
         @Test
@@ -164,7 +186,7 @@ class FavoriteControllerTest {
         void check_exists_returnsTrue() {
             when(favoriteRepository.existsByUserIdAndProductId(1L, 10L)).thenReturn(true);
 
-            ResponseEntity<?> response = controller.checkFavorite(1L, 10L);
+            ResponseEntity<?> response = controller.checkFavorite(CUSTOMER_1, 10L);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(castBody(response)).containsEntry("isFavorite", true);
@@ -175,7 +197,7 @@ class FavoriteControllerTest {
         void check_notExists_returnsFalse() {
             when(favoriteRepository.existsByUserIdAndProductId(1L, 10L)).thenReturn(false);
 
-            ResponseEntity<?> response = controller.checkFavorite(1L, 10L);
+            ResponseEntity<?> response = controller.checkFavorite(CUSTOMER_1, 10L);
 
             assertThat(castBody(response)).containsEntry("isFavorite", false);
         }
@@ -183,7 +205,7 @@ class FavoriteControllerTest {
 
     // ═════════════════════════════════════════════════════════════════
     @Nested
-    @DisplayName("DELETE /api/favorites/{userId}/{productId}")
+    @DisplayName("DELETE /api/favorites/{productId}")
     class RemoveFavoriteTests {
 
         @Test
@@ -191,7 +213,7 @@ class FavoriteControllerTest {
         void remove_success_returns200() {
             doNothing().when(favoriteRepository).deleteByUserIdAndProductId(1L, 10L);
 
-            ResponseEntity<?> response = controller.removeFavorite(1L, 10L);
+            ResponseEntity<?> response = controller.removeFavorite(CUSTOMER_1, 10L);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             verify(favoriteRepository).deleteByUserIdAndProductId(1L, 10L);
@@ -203,10 +225,26 @@ class FavoriteControllerTest {
             doThrow(new RuntimeException("DB error"))
                     .when(favoriteRepository).deleteByUserIdAndProductId(any(), any());
 
-            ResponseEntity<?> response = controller.removeFavorite(1L, 10L);
+            ResponseEntity<?> response = controller.removeFavorite(CUSTOMER_1, 10L);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }
+    }
+
+    // ═════════════════════════════════════════════════════════════════
+    @Test
+    @DisplayName("ไม่ใช่ลูกค้าที่ login อยู่ → 401 ทุก endpoint และไม่แตะฐานข้อมูล")
+    void notCustomer_returns401() {
+        when(currentUser.customerId(null)).thenReturn(Optional.empty());
+
+        List<ResponseEntity<?>> responses = List.of(
+                controller.getFavorites(null),
+                controller.toggleFavorite(null, toggleRequest(10L)),
+                controller.checkFavorite(null, 10L),
+                controller.removeFavorite(null, 10L));
+
+        assertThat(responses).allSatisfy(r -> assertThat(r.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
+        verifyNoInteractions(favoriteRepository);
     }
 
     @SuppressWarnings("unchecked")
